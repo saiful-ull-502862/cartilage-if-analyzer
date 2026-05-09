@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Cartilage IF — 3D Surface (Lateral × Depth × Intensity)</title>
+<meta name="description" content="Interactive Fig-4C-style 3D surface plot of cartilage immunofluorescence: lateral position × depth from articular surface × red intensity." />
+
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/style.css" />
+</head>
+<body class="bg-slate-50 text-slate-800 font-sans">
+<header class="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white shadow-lg">
+  <div class="max-w-[1600px] mx-auto px-6 py-4 flex items-center justify-between">
+    <div class="flex items-center gap-3">
+      <div class="w-10 h-10 rounded-lg bg-gradient-to-br from-indigo-500 to-purple-700 grid place-content-center shadow-md ring-1 ring-white/10">
+        <svg viewBox="0 0 24 24" class="w-6 h-6 text-white" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 21l4-12 6 9 4-6 4 9"/><path d="M3 21h18"/>
+        </svg>
+      </div>
+      <div>
+        <h1 class="text-xl font-bold leading-tight">Cartilage IF — 3D Surface</h1>
+        <p class="text-xs text-slate-300 leading-tight">Lateral × depth × red intensity, Fig-4C-style · interactive · editable</p>
+      </div>
+    </div>
+    <nav class="flex items-center gap-3 text-sm">
+      <a href="index.html"
+         class="px-3 py-1.5 rounded-md bg-white/5 hover:bg-white/15 ring-1 ring-white/10 transition">2D Profile</a>
+      <a href="surface3d.html"
+         class="px-3 py-1.5 rounded-md bg-white/15 ring-1 ring-white/20 font-semibold">3D Surface</a>
+      <span class="w-px h-5 bg-white/15"></span>
+      <a href="https://github.com/saiful-ull-502862/cartilage-if-analyzer" target="_blank" rel="noopener"
+         class="px-3 py-1.5 rounded-md bg-white/10 hover:bg-white/20 ring-1 ring-white/10 transition flex items-center gap-1.5">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main class="max-w-[1600px] mx-auto px-4 sm:px-6 py-5 grid grid-cols-12 gap-5">
+
+  <!-- LEFT: image + ROI -->
+  <section class="col-span-12 xl:col-span-5 bg-white rounded-2xl shadow-sm ring-1 ring-slate-200">
+    <div class="border-b border-slate-200 px-5 py-3 flex items-center justify-between">
+      <h2 class="font-semibold text-slate-900 flex items-center gap-2">
+        <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+        Image &amp; ROI
+      </h2>
+      <div class="text-xs text-slate-500" id="image-meta">No image loaded</div>
+    </div>
+
+    <div id="dropzone" class="m-5 rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 hover:bg-slate-100 transition cursor-pointer p-6 text-center">
+      <input type="file" id="file-input" accept="image/*" class="hidden" />
+      <div class="flex flex-col items-center gap-2 text-slate-600">
+        <svg class="w-10 h-10 text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 16V4M12 4l-4 4M12 4l4 4"/><path d="M3 16v3a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-3"/>
+        </svg>
+        <div class="text-sm">
+          <span class="font-semibold text-slate-800">Click to upload</span> or drop a PNG/JPG/TIF here
+        </div>
+      </div>
+    </div>
+
+    <div class="px-5 pb-3">
+      <div id="stage-wrap" class="relative bg-black rounded-xl overflow-hidden ring-1 ring-slate-200 mx-auto select-none"
+           style="max-width:100%; aspect-ratio:1/1;">
+        <canvas id="image-canvas" class="absolute inset-0 w-full h-full block"></canvas>
+        <canvas id="overlay-canvas" class="absolute inset-0 w-full h-full block cursor-crosshair"></canvas>
+        <div id="stage-empty" class="absolute inset-0 grid place-content-center text-slate-400 text-sm pointer-events-none">
+          Image will appear here
+        </div>
+      </div>
+      <div class="mt-2 flex items-center justify-between text-xs text-slate-500">
+        <div id="cursor-info">—</div>
+        <div>100%</div>
+      </div>
+    </div>
+
+    <div class="px-5 pb-5 border-t border-slate-200 pt-4 grid grid-cols-1 gap-4">
+      <div class="rounded-lg ring-1 ring-slate-200 bg-slate-50/60 p-3">
+        <div class="flex items-center justify-between mb-2">
+          <h3 class="text-sm font-semibold text-slate-800">Scale-bar calibration</h3>
+          <span class="text-[10px] uppercase tracking-wider text-slate-500" id="cal-status">Not set</span>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="btn-auto-cal"  class="btn-secondary">Auto-detect 500 µm bar</button>
+          <button id="btn-manual-cal" class="btn-secondary">Pick two points…</button>
+          <label class="text-xs text-slate-600 ml-1">Bar length (µm)
+            <input id="cal-length" type="number" value="500" step="1" min="1"
+                   class="w-20 ml-1 px-2 py-1 rounded border border-slate-300 text-sm" />
+          </label>
+        </div>
+        <div class="mt-2 text-xs text-slate-600">
+          µm/pixel: <span id="cal-um-px" class="font-mono font-semibold text-slate-800">—</span>
+        </div>
+      </div>
+
+      <div class="rounded-lg ring-1 ring-slate-200 bg-slate-50/60 p-3">
+        <div class="flex items-center justify-between mb-2">
+          <h3 class="text-sm font-semibold text-slate-800">Region of interest</h3>
+          <span class="text-[10px] uppercase tracking-wider text-slate-500" id="roi-status">No ROI</span>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="btn-auto-roi" class="btn-secondary">Auto-detect cartilage</button>
+          <button id="btn-clear-roi" class="btn-secondary">Clear</button>
+        </div>
+        <div class="mt-2 text-xs font-mono text-slate-700" id="roi-coords">—</div>
+      </div>
+
+      <div class="rounded-lg ring-1 ring-slate-200 bg-slate-50/60 p-3">
+        <h3 class="text-sm font-semibold text-slate-800 mb-2">Articular surface</h3>
+        <div class="flex flex-wrap items-center gap-3">
+          <label class="inline-flex items-center gap-2 text-xs text-slate-700">
+            <input id="surface-mode" type="checkbox" checked class="rounded border-slate-400">
+            Auto-detect within ROI
+          </label>
+          <label class="text-xs text-slate-600">Smooth (px)
+            <input id="surface-smooth" type="range" min="0" max="60" value="15" class="ml-2 align-middle">
+            <span id="surface-smooth-val" class="font-mono">15</span>
+          </label>
+          <label class="text-xs text-slate-600">Bg thresh
+            <input id="bg-threshold" type="range" min="5" max="120" value="25" class="ml-2 align-middle">
+            <span id="bg-threshold-val" class="font-mono">25</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="rounded-lg ring-1 ring-slate-200 bg-slate-50/60 p-3 flex items-center gap-3">
+        <button id="btn-compute" class="btn-primary flex-1">⚡ Build 3D surface</button>
+        <label class="inline-flex items-center gap-2 text-xs text-slate-700">
+          <input id="auto-update" type="checkbox" class="rounded border-slate-400">
+          Live update on ROI change
+        </label>
+      </div>
+    </div>
+  </section>
+
+  <!-- RIGHT: 3D surface plot -->
+  <section class="col-span-12 xl:col-span-7 bg-white rounded-2xl shadow-sm ring-1 ring-slate-200">
+    <div class="border-b border-slate-200 px-5 py-3 flex items-center justify-between">
+      <h2 class="font-semibold text-slate-900 flex items-center gap-2">
+        <span class="w-2.5 h-2.5 rounded-full bg-indigo-500"></span>
+        3D Surface — lateral × depth × intensity
+      </h2>
+      <div class="text-xs text-slate-500" id="plot-meta">No surface yet</div>
+    </div>
+
+    <div id="plot" class="px-3 py-3" style="height:560px;"></div>
+
+    <div class="px-5 pb-4 grid grid-cols-2 lg:grid-cols-4 gap-x-5 gap-y-3 text-sm border-t border-slate-200 pt-4">
+      <label class="col-span-2 lg:col-span-4">
+        <span class="text-xs font-medium text-slate-600">Plot title</span>
+        <input id="plot-title" type="text" value="Red intensity over lateral position × depth"
+               class="w-full mt-1 px-2 py-1.5 rounded border border-slate-300 text-sm">
+      </label>
+      <label>
+        <span class="text-xs font-medium text-slate-600">X label (lateral)</span>
+        <input id="x-label" type="text" value="Lateral position y (µm)"
+               class="w-full mt-1 px-2 py-1.5 rounded border border-slate-300 text-sm">
+      </label>
+      <label>
+        <span class="text-xs font-medium text-slate-600">Y label (depth)</span>
+        <input id="y-label" type="text" value="Depth z from articular surface (µm)"
+               class="w-full mt-1 px-2 py-1.5 rounded border border-slate-300 text-sm">
+      </label>
+      <label>
+        <span class="text-xs font-medium text-slate-600">Z label (intensity)</span>
+        <input id="z-label" type="text" value="Red intensity (8-bit)"
+               class="w-full mt-1 px-2 py-1.5 rounded border border-slate-300 text-sm">
+      </label>
+      <label>
+        <span class="text-xs font-medium text-slate-600">Font size: <span id="font-size-val" class="font-mono">12</span> pt</span>
+        <input id="font-size" type="range" min="8" max="22" value="12" class="w-full">
+      </label>
+
+      <label>
+        <span class="text-xs font-medium text-slate-600">Color map</span>
+        <select id="cmap" class="w-full mt-1 px-2 py-1.5 rounded border border-slate-300 text-sm">
+          <option>Inferno</option>
+          <option>Plasma</option>
+          <option selected>Hot</option>
+          <option>Magma</option>
+          <option>Viridis</option>
+          <option>Cividis</option>
+          <option>Jet</option>
+          <option>Reds</option>
+          <option>Greys</option>
+        </select>
+      </label>
+      <label>
+        <span class="text-xs font-medium text-slate-600">Lateral smoothing σ (px): <span id="lat-sigma-val" class="font-mono">2</span></span>
+        <input id="lat-sigma" type="range" min="0" max="20" value="2" class="w-full">
+      </label>
+      <label>
+        <span class="text-xs font-medium text-slate-600">Depth smoothing σ (px): <span id="dep-sigma-val" class="font-mono">2</span></span>
+        <input id="dep-sigma" type="range" min="0" max="20" value="2" class="w-full">
+      </label>
+      <label>
+        <span class="text-xs font-medium text-slate-600">Z (intensity)</span>
+        <select id="z-mode" class="w-full mt-1 px-2 py-1.5 rounded border border-slate-300 text-sm">
+          <option value="raw">Raw 8-bit (0–255)</option>
+          <option value="norm">Min–max normalized (0–1)</option>
+          <option value="pct">Min–max normalized (0–100 %)</option>
+        </select>
+      </label>
+
+      <label>
+        <span class="text-xs font-medium text-slate-600">X (lateral)</span>
+        <select id="x-mode" class="w-full mt-1 px-2 py-1.5 rounded border border-slate-300 text-sm">
+          <option value="um">Absolute (µm)</option>
+          <option value="norm">Normalized 0–1</option>
+          <option value="pct">Normalized 0–100 %</option>
+        </select>
+      </label>
+      <label>
+        <span class="text-xs font-medium text-slate-600">Y (depth)</span>
+        <select id="y-mode" class="w-full mt-1 px-2 py-1.5 rounded border border-slate-300 text-sm">
+          <option value="um">Absolute (µm)</option>
+          <option value="norm">Normalized 0–1</option>
+          <option value="pct">Normalized 0–100 %</option>
+        </select>
+      </label>
+      <label>
+        <span class="text-xs font-medium text-slate-600">Plot type</span>
+        <select id="plot-type" class="w-full mt-1 px-2 py-1.5 rounded border border-slate-300 text-sm">
+          <option value="surface">Surface</option>
+          <option value="heatmap">2D heatmap</option>
+        </select>
+      </label>
+      <label>
+        <span class="text-xs font-medium text-slate-600">Downsample (px)</span>
+        <select id="downsample" class="w-full mt-1 px-2 py-1.5 rounded border border-slate-300 text-sm">
+          <option value="1">1× (full)</option>
+          <option value="2">2×</option>
+          <option value="3" selected>3×</option>
+          <option value="4">4×</option>
+          <option value="6">6×</option>
+        </select>
+      </label>
+
+      <label class="inline-flex items-center gap-2 text-xs col-span-1">
+        <input id="show-cbar" type="checkbox" checked class="rounded border-slate-400"> Color bar
+      </label>
+      <label class="inline-flex items-center gap-2 text-xs col-span-1">
+        <input id="invert-y" type="checkbox" checked class="rounded border-slate-400"> Surface at front (invert depth)
+      </label>
+      <label class="inline-flex items-center gap-2 text-xs col-span-1">
+        <input id="show-axes" type="checkbox" checked class="rounded border-slate-400"> Show axes
+      </label>
+      <label class="inline-flex items-center gap-2 text-xs col-span-1">
+        <input id="show-grid" type="checkbox" checked class="rounded border-slate-400"> Grid
+      </label>
+    </div>
+
+    <!-- Camera controls -->
+    <div class="px-5 pb-4 grid grid-cols-3 gap-3 border-t border-slate-200 pt-4 text-sm">
+      <label>
+        <span class="text-xs font-medium text-slate-600">Camera elev: <span id="elev-val" class="font-mono">28</span>°</span>
+        <input id="elev" type="range" min="0" max="80" value="28" class="w-full">
+      </label>
+      <label>
+        <span class="text-xs font-medium text-slate-600">Camera azim: <span id="azim-val" class="font-mono">-62</span>°</span>
+        <input id="azim" type="range" min="-180" max="180" value="-62" class="w-full">
+      </label>
+      <label>
+        <span class="text-xs font-medium text-slate-600">Z aspect: <span id="zasp-val" class="font-mono">0.6</span></span>
+        <input id="zasp" type="range" min="0.1" max="2" step="0.05" value="0.6" class="w-full">
+      </label>
+    </div>
+
+    <!-- Export -->
+    <div class="px-5 pb-5 border-t border-slate-200 pt-4">
+      <h3 class="text-sm font-semibold text-slate-800 mb-2">Export</h3>
+      <div class="flex flex-wrap gap-2">
+        <button id="btn-export-png"  class="btn-export">3D Plot PNG</button>
+        <button id="btn-export-html" class="btn-export">Interactive HTML</button>
+        <button id="btn-export-xlsx" class="btn-export">Excel matrix</button>
+        <button id="btn-export-csv"  class="btn-export">CSV matrix</button>
+        <button id="btn-export-meta" class="btn-export">Metadata JSON</button>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<div id="toast" class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 hidden px-4 py-2 rounded-lg bg-slate-900 text-white text-sm shadow-xl"></div>
+
+<script src="assets/surface3d.js"></script>
+</body>
+</html>
