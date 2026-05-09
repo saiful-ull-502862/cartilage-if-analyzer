@@ -80,6 +80,7 @@ const els = {
   legendPos:    document.getElementById("legend-pos"),
   legendFont:   document.getElementById("legend-font"),
   legendFontVal:document.getElementById("legend-font-val"),
+  xMode:        document.getElementById("x-mode"),
 
   btnXlsx:      document.getElementById("btn-export-xlsx"),
   btnCsv:       document.getElementById("btn-export-csv"),
@@ -765,6 +766,20 @@ els.showGrid.addEventListener("change", drawPlot);
 els.showFill.addEventListener("change", drawPlot);
 els.legendPos.addEventListener("change", drawPlot);
 els.legendFont.addEventListener("input", () => { els.legendFontVal.textContent = els.legendFont.value; drawPlot(); });
+els.xMode.addEventListener("change", () => {
+  // Auto-update the x-axis label to a sensible default when the user switches units,
+  // unless they've already typed a custom one.
+  const labelDefaults = {
+    "um":   "Depth from articular surface (µm)",
+    "norm": "Normalized depth (0 = articular surface, 1 = deep edge)",
+    "pct":  "Normalized depth (% of cartilage thickness)"
+  };
+  const defaults = Object.values(labelDefaults);
+  if (defaults.includes(els.xLabel.value) || els.xLabel.value === "") {
+    els.xLabel.value = labelDefaults[els.xMode.value];
+  }
+  drawPlot();
+});
 
 function plotEmpty() {
   Plotly.newPlot(els.plot, [], {
@@ -791,16 +806,30 @@ function drawPlot() {
   const yLog    = els.yScale.value === "log";
   const fill    = els.showFill.checked;
 
-  const x = Array.from(p.depth);
+  // Build x-axis values according to the selected mode
+  const mode = els.xMode.value;            // "um" | "norm" | "pct"
+  const dArr = Array.from(p.depth);
+  const dMax = dArr.length ? dArr[dArr.length - 1] : 1;
+  let x;
+  if (mode === "norm")      x = dArr.map(v => dMax > 0 ? v / dMax : 0);
+  else if (mode === "pct")  x = dArr.map(v => dMax > 0 ? 100 * v / dMax : 0);
+  else                       x = dArr;
   const yRaw = Array.from(p.norm);
   const ySm  = Array.from(p.smoothed);
+  const xUnit = mode === "um" ? "µm" : (mode === "pct" ? "%" : "");
+  const xRange = mode === "um" ? [0, dArr[dArr.length - 1]] : (mode === "pct" ? [0, 100] : [0, 1]);
+
+  const xFmt = mode === "um" ? ".1f" : (mode === "pct" ? ".1f" : ".3f");
+  const xLabelHover = mode === "um" ? "Depth %{x:" + xFmt + "} µm"
+                    : mode === "pct" ? "Depth %{x:" + xFmt + "} %"
+                    : "Depth %{x:" + xFmt + "} (norm)";
 
   const traces = [];
   if (showRaw) {
     traces.push({
       x, y: yRaw, mode: "lines", name: "Raw normalized",
       line: { color: hexWithAlpha(color, 0.55), width: 1.2 },
-      hovertemplate: "Depth %{x:.1f} µm<br>Iₙ = %{y:.3f}<extra>raw</extra>"
+      hovertemplate: xLabelHover + "<br>Iₙ = %{y:.3f}<extra>raw</extra>"
     });
   }
   if (showSm) {
@@ -809,7 +838,7 @@ function drawPlot() {
       line: { color: color, width: 2.6 },
       fill: fill ? "tozeroy" : "none",
       fillcolor: hexWithAlpha(color, 0.12),
-      hovertemplate: "Depth %{x:.1f} µm<br>Iₙ (sm) = %{y:.3f}<extra></extra>"
+      hovertemplate: xLabelHover + "<br>Iₙ (sm) = %{y:.3f}<extra></extra>"
     });
   }
 
@@ -822,7 +851,8 @@ function drawPlot() {
       title: { text: els.xLabel.value, font: { size: fs } },
       showgrid: els.showGrid.checked, gridcolor: "#e2e8f0",
       tickfont: { size: fs - 1 },
-      zeroline: false
+      zeroline: false,
+      range: xRange
     },
     yaxis: {
       title: { text: els.yLabel.value, font: { size: fs } },
@@ -971,9 +1001,13 @@ function safeStem() {
 els.btnXlsx.addEventListener("click", () => {
   if (!state.profile) return;
   const p = state.profile;
-  const data = [["depth_um", "red_raw_mean", "red_norm_0_1", "red_norm_smoothed", "n_columns"]];
+  const dMax = p.depth[p.depth.length - 1] || 1;
+  const data = [["depth_um", "depth_normalized_0_1", "depth_percent",
+                 "red_raw_mean", "red_norm_0_1", "red_norm_smoothed", "n_columns"]];
   for (let i = 0; i < p.depth.length; i++) {
-    data.push([+p.depth[i].toFixed(3), +p.raw[i].toFixed(4),
+    const dn = dMax > 0 ? p.depth[i] / dMax : 0;
+    data.push([+p.depth[i].toFixed(3), +dn.toFixed(6), +(100 * dn).toFixed(4),
+               +p.raw[i].toFixed(4),
                +p.norm[i].toFixed(6), +p.smoothed[i].toFixed(6),
                +p.nCols[i]]);
   }
@@ -989,9 +1023,11 @@ els.btnXlsx.addEventListener("click", () => {
 els.btnCsv.addEventListener("click", () => {
   if (!state.profile) return;
   const p = state.profile;
-  let txt = "depth_um,red_raw_mean,red_norm_0_1,red_norm_smoothed,n_columns\n";
+  const dMax = p.depth[p.depth.length - 1] || 1;
+  let txt = "depth_um,depth_normalized_0_1,depth_percent,red_raw_mean,red_norm_0_1,red_norm_smoothed,n_columns\n";
   for (let i = 0; i < p.depth.length; i++) {
-    txt += `${p.depth[i].toFixed(3)},${p.raw[i].toFixed(4)},${p.norm[i].toFixed(6)},${p.smoothed[i].toFixed(6)},${p.nCols[i]}\n`;
+    const dn = dMax > 0 ? p.depth[i] / dMax : 0;
+    txt += `${p.depth[i].toFixed(3)},${dn.toFixed(6)},${(100*dn).toFixed(4)},${p.raw[i].toFixed(4)},${p.norm[i].toFixed(6)},${p.smoothed[i].toFixed(6)},${p.nCols[i]}\n`;
   }
   saveAs(new Blob([txt], { type: "text/csv" }), `${safeStem()}_profile.csv`);
 });

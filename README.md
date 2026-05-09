@@ -48,30 +48,117 @@ Open `http://localhost:8080` and load an image.
 
 That's it — no build step, no Node, no Docker.
 
-## Algorithm summary
+## How the intensity is calculated — the full background process
 
-For an RGB image with height *H* rows and width *W* columns, with red channel *R(r, c)* in 8 bits:
+This section walks through every step of the pipeline that turns an immunofluorescence image into a normalized depth profile. Read it once and the analyzer becomes transparent — there is no black box.
 
-1. **Calibration.** Detect the longest run of near-white pixels (R > 220 ∧ G > 220 ∧ B > 220) in either a row near the bottom of the image or a column near the right edge. The pixel length of that bar represents 500 µm by default (configurable). µ = 500 / lengthPx.
+### Step 1 — image decoding
 
-2. **ROI.** A user-drawn rectangle, or the bounding box of all pixels that satisfy R + G + B > T (default T = 25) and are not part of the scale-bar overlay strip.
+When you drop a PNG / JPG / TIFF onto the page, the browser decodes it into an HTML5 canvas. From that canvas we read an `ImageData` object: a flat byte array `data[ ]` of length 4·W·H where every pixel `(r, c)` occupies four entries — its red value at index `i = (r·W + c)·4`, its green at `i+1`, its blue at `i+2`, and its alpha at `i+3`. Each value is an 8-bit integer in `[0, 255]`. The analyzer reads only the red channel `R(r, c) = data[i]`; the green and blue channels are ignored.
 
-3. **Surface detection.** For each column *c* inside the ROI, σ(c) = the smallest row *r* with (R + G + B)(r, c) > T. Smooth σ across columns with a Gaussian kernel (default σ = 15 px ≈ 16 µm).
+### Step 2 — scale-bar calibration (µm per pixel)
 
-4. **Depth-aligned profile.**
-   ```
-   P(d) = Σ_c R̃(d, c) · ROĨ(d, c)  /  Σ_c ROĨ(d, c)
-   R̃(d, c) = R(σ(c) + d, c)
-   ```
-   Depth points whose support count drops below max(50, 0.25·Nₘₐₓ) are trimmed.
+Most confocal microscopes burn a 500 µm white scale bar into the bottom-right of the image. We find it automatically.
 
-5. **Normalization.** Min–max scaling per image:
-   ```
-   Pₙ(d) = (P(d) - Pmin) / (Pmax - Pmin)
-   ```
-   A second, lightly Gaussian-smoothed copy Pₙ,ₛ(d) is also kept (cosmetic; raw values unchanged).
+We first build a near-white binary mask:
 
-The Plotly chart shows Pₙ(d) and/or Pₙ,ₛ(d). The Excel/CSV exports include all four series: depth (µm), raw mean (8-bit), Pₙ, Pₙ,ₛ, plus support count *N(d)*.
+> M(r, c) = 1   if   R(r, c) > 220   ∧   G(r, c) > 220   ∧   B(r, c) > 220   (else 0)
+
+Then we look for the **longest contiguous run of M = 1** along a single row in the bottom 15 % of the image, and along a single column in the right-most 15 %. Whichever produces the longest run is taken as the scale-bar spine; let its endpoints be at indices `p₀` and `p₁`. Because that bar represents 500 µm by default,
+
+> µ = 500 / (p₁ − p₀)        [µm per pixel]
+
+If your image has no scale bar — or has one of a different length — click **"Pick two points…"** and click the two endpoints of any feature whose physical length you know. Type that length into the *Bar length (µm)* field; the same equation gives µ.
+
+### Step 3 — region of interest (ROI)
+
+The ROI is a rectangle in pixel coordinates: `ROI = {x, y, w, h}`. You can draw it by dragging on the image, drag any of the eight handles to resize, or drag inside to move. Clicking **"Auto-detect cartilage"** builds a tissue mask
+
+> T(r, c) = 1   if   R + G + B > Tbg   ∧   ¬M(r, c)
+
+and returns the bounding box of all pixels with `T = 1` (excluding a 60-pixel safety strip around the scale bar). `Tbg` is the *Background threshold* slider; default 25.
+
+### Step 4 — articular-surface detection
+
+Cartilage has a wavy articular surface, so a flat horizontal line at the top of the ROI is not a good "depth = 0". For every column `c` inside the ROI we therefore find the topmost tissue row:
+
+> σ(c) = min { r : T(r, c) = 1, r ∈ ROI }      (or undefined if the column has no tissue)
+
+The raw σ trace is jagged because of single-pixel noise, so we smooth it across columns with a 1-D Gaussian kernel of standard deviation σ_smooth (default 15 px ≈ 16 µm — adjustable from the *Smoothness* slider). The result is the yellow curve drawn on top of the ROI.
+
+### Step 5 — depth alignment
+
+After the surface curve is known, every column is re-anchored so that its depth axis `d` is measured *downward from the surface*. For column `c`,
+
+> R̃(d, c) = R(σ(c) + d, c)
+>
+> ROĨ(d, c) = T(σ(c) + d, c)
+
+This is the key step. It removes the geometry of the surface entirely: every column now starts at d = 0 at its own surface and runs into the tissue.
+
+### Step 6 — averaging across columns at each depth
+
+The depth-averaged red profile is the masked column-wise mean:
+
+> **P(d) = Σ_c R̃(d, c) · ROĨ(d, c)   /   Σ_c ROĨ(d, c)**
+
+Read in plain language: at every depth *d*, take all the columns inside the ROI that still have tissue at that depth, and average their red values. Columns where tissue ended above depth *d* contribute nothing — they are excluded by the mask.
+
+The denominator `N(d) = Σ_c ROĨ(d, c)` — the **number of columns that contribute at depth d** — is also stored. Depth points whose `N(d)` falls below max(50, 0.25·Nₘₐₓ) are trimmed from the output, because thin tails averaged over only a handful of columns are noisy and not representative.
+
+`P(d)` is in 8-bit units — between 0 and 255 — because that is what the camera recorded. It is the column labelled **`red_raw_mean`** in the CSV / Excel export, and the curve shown in the heatmap colorbar.
+
+### Step 7 — 0–1 normalization (the curve in the chart)
+
+The chart's red curve is a min–max-scaled version of `P(d)`:
+
+> **Pₙ(d) = (P(d) − Pmin) / (Pmax − Pmin)**
+
+where `Pmin` and `Pmax` are the minimum and maximum of `P(d)` *for the current image and ROI*. A normalized value of 0 corresponds to the depth that is darkest in this image; 1 corresponds to the depth that is brightest. The Excel / CSV column is **`red_norm_0_1`**.
+
+A second, lightly smoothed copy `Pₙ,ₛ(d) = Gaussian(Pₙ, σ = 3 px)` is also kept (column **`red_norm_smoothed`**) — purely cosmetic, to suppress shot noise in the displayed curve. Toggle the *Smoothing σ* slider to change it. The raw and 0–1 series are never overwritten.
+
+### Step 8 — depth-axis options (absolute µm or thickness-normalized)
+
+The x-axis of the plot can be displayed in three modes:
+
+- **Absolute depth (µm)** — `d` itself, in micrometers (this is the default).
+- **Normalized depth (0–1)** — `d / d_max`, useful for comparing profiles across samples whose cartilage has different thicknesses.
+- **Normalized depth (0–100 %)** — same thing, expressed as a percentage.
+
+All three columns are written to the Excel and CSV exports (`depth_um`, `depth_normalized_0_1`, `depth_percent`), so you can switch between representations later in any analysis tool.
+
+### What the colorbar shows vs. the line plot
+
+These two scales coexist but mean different things — they are deliberately not the same:
+
+- The **inferno colorbar** in the heatmap panel of the per-image figure shows the raw 8-bit red value of every individual pixel (0–255). Hotter colours = brighter pixels.
+- The **red curve** in the line plot shows `Pₙ(d)`, the *depth-averaged* red signal scaled to 0–1.
+
+Concretely, if `Pmin ≈ 30` and `Pmax ≈ 235`, then a normalized value of 1.0 corresponds to a depth-averaged raw value of 235 / 255 ≈ 92 % of the camera's full scale. The `Raw min` and `Raw max` columns in the metadata export anchor the two scales to each other.
+
+### Reproducibility & exports
+
+- **Excel** — two sheets: a wide profile sheet (`depth_um`, `depth_normalized_0_1`, `depth_percent`, `red_raw_mean`, `red_norm_0_1`, `red_norm_smoothed`, `n_columns`) and a metadata sheet (filename, image size, calibration, ROI bounds, smoothing values, summary metrics).
+- **CSV** — same columns as the profile sheet.
+- **PNG / SVG** — vector or raster of the current Plotly chart at 2× scale.
+- **ROI image** — the original image with the ROI rectangle, surface line, and scale-bar overlay rendered on top.
+- **Metadata JSON** — every parameter used to compute the profile, including the image dimensions, µm/pixel, scale-bar location, ROI box in both pixels and µm, smoothing settings, and the summary metrics (peak intensity, peak depth, half-max depth, AUP).
+
+The exports give you everything needed to reproduce the analysis from scratch in another tool (Python, R, ImageJ) or to verify that the analyzer is doing what it claims.
+
+## Algorithm summary (one-line per step)
+
+| # | Step | Equation |
+|---|------|----------|
+| 1 | Image decode | `R(r, c) = data[(r·W + c)·4]` |
+| 2 | Calibration | `µ = 500 / (p₁ − p₀)` |
+| 3 | Tissue mask | `T = (R+G+B > Tbg) ∧ ¬M` |
+| 4 | Surface | `σ(c) = min{ r : T(r, c) = 1 }`, smoothed |
+| 5 | Depth align | `R̃(d, c) = R(σ(c) + d, c)` |
+| 6 | Profile | `P(d) = Σ_c R̃(d, c)·ROĨ(d, c) / Σ_c ROĨ(d, c)` |
+| 7 | Normalize | `Pₙ(d) = (P(d) − Pmin) / (Pmax − Pmin)` |
+| 8 | X-axis options | `d_norm = d / d_max` (or `100 · d_norm`) |
 
 ## File layout
 

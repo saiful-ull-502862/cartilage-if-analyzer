@@ -227,6 +227,15 @@
         </select>
       </label>
 
+      <label class="col-span-2">
+        <span class="text-xs font-medium text-slate-600">X-axis units</span>
+        <select id="x-mode" class="w-full mt-1 px-2 py-1.5 rounded border border-slate-300 text-sm">
+          <option value="um">Absolute depth (µm)</option>
+          <option value="norm">Normalized depth (0–1, fraction of cartilage thickness)</option>
+          <option value="pct">Normalized depth (0–100 %)</option>
+        </select>
+      </label>
+
       <label class="inline-flex items-center gap-2 text-xs col-span-1">
         <input id="show-raw" type="checkbox" checked class="rounded border-slate-400"> Show raw normalized
       </label>
