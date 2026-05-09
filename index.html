@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Cartilage IF — Depth-Profile Analyzer</title>
+<meta name="description" content="Interactive web app to extract red-channel intensity-vs-depth profiles from cartilage immunofluorescence images." />
+
+<!-- Plotly for interactive plots -->
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+<!-- SheetJS for Excel export -->
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<!-- FileSaver for cross-browser downloads -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+<!-- Tailwind CDN (build mode) -->
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+  tailwind.config = {
+    theme: {
+      extend: {
+        colors: {
+          ink:    { 900: "#0f172a", 800: "#111827", 700: "#1f2937" },
+          accent: { DEFAULT: "#dc2626", hover: "#b91c1c" }
+        },
+        fontFamily: {
+          sans: ['Inter', 'system-ui', 'sans-serif'],
+          mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace']
+        }
+      }
+    }
+  };
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/style.css" />
+</head>
+<body class="bg-slate-50 text-slate-800 font-sans">
+<!-- ============ Header ============ -->
+<header class="bg-gradient-to-r from-ink-900 via-slate-900 to-ink-700 text-white shadow-lg">
+  <div class="max-w-[1600px] mx-auto px-6 py-4 flex items-center justify-between">
+    <div class="flex items-center gap-3">
+      <div class="w-10 h-10 rounded-lg bg-gradient-to-br from-rose-500 to-red-700 grid place-content-center shadow-md ring-1 ring-white/10">
+        <svg viewBox="0 0 24 24" class="w-6 h-6 text-white" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 17l5-5 4 4 9-9"/><path d="M14 7h7v7"/>
+        </svg>
+      </div>
+      <div>
+        <h1 class="text-xl font-bold leading-tight">Cartilage IF — Depth-Profile Analyzer</h1>
+        <p class="text-xs text-slate-300 leading-tight">Interactive ROI selection · automatic depth profile · live plot editing · Excel / CSV / PNG export</p>
+      </div>
+    </div>
+    <nav class="flex items-center gap-3 text-sm">
+      <button id="btn-help"      class="px-3 py-1.5 rounded-md bg-white/5 hover:bg-white/10 ring-1 ring-white/10 transition">How it works</button>
+      <a href="https://github.com/your-username/cartilage-if-analyzer" id="github-link" target="_blank" rel="noopener"
+         class="px-3 py-1.5 rounded-md bg-white/10 hover:bg-white/20 ring-1 ring-white/10 transition flex items-center gap-1.5">
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5C5.7.5.5 5.7.5 12c0 5.1 3.3 9.3 7.8 10.9.6.1.8-.3.8-.6v-2c-3.2.7-3.9-1.5-3.9-1.5-.5-1.3-1.3-1.7-1.3-1.7-1.1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2.9-.3 1.9-.4 2.9-.4s2 .1 2.9.4c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.7.8 1.2 1.8 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6 4.5-1.6 7.8-5.8 7.8-10.9C23.5 5.7 18.3.5 12 .5z"/></svg>
+        GitHub
+      </a>
+    </nav>
+  </div>
+</header>
+
+<!-- ============ Main grid ============ -->
+<main class="max-w-[1600px] mx-auto px-4 sm:px-6 py-5 grid grid-cols-12 gap-5">
+
+  <!-- ============ LEFT: Image panel ============ -->
+  <section class="col-span-12 xl:col-span-7 bg-white rounded-2xl shadow-sm ring-1 ring-slate-200">
+    <div class="border-b border-slate-200 px-5 py-3 flex items-center justify-between">
+      <h2 class="font-semibold text-slate-900 flex items-center gap-2">
+        <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+        Image &amp; ROI
+      </h2>
+      <div class="text-xs text-slate-500" id="image-meta">No image loaded</div>
+    </div>
+
+    <!-- drop zone -->
+    <div id="dropzone" class="m-5 rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 hover:bg-slate-100 transition cursor-pointer p-6 text-center">
+      <input type="file" id="file-input" accept="image/*" class="hidden" />
+      <div class="flex flex-col items-center gap-2 text-slate-600">
+        <svg class="w-10 h-10 text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 16V4M12 4l-4 4M12 4l4 4"/>
+          <path d="M3 16v3a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-3"/>
+        </svg>
+        <div class="text-sm">
+          <span class="font-semibold text-slate-800">Click to upload</span> or drop a PNG/JPG/TIF here
+        </div>
+        <div class="text-xs text-slate-500">All processing runs in your browser — images never leave this page.</div>
+      </div>
+    </div>
+
+    <!-- canvas stage -->
+    <div class="px-5 pb-3">
+      <div id="stage-wrap"
+           class="relative bg-black rounded-xl overflow-hidden ring-1 ring-slate-200 mx-auto select-none"
+           style="max-width:100%; aspect-ratio:1/1;">
+        <canvas id="image-canvas" class="absolute inset-0 w-full h-full block"></canvas>
+        <canvas id="overlay-canvas" class="absolute inset-0 w-full h-full block cursor-crosshair"></canvas>
+        <div id="stage-empty"
+             class="absolute inset-0 grid place-content-center text-slate-400 text-sm pointer-events-none">
+          Image will appear here
+        </div>
+      </div>
+      <div class="mt-2 flex items-center justify-between text-xs text-slate-500">
+        <div id="cursor-info">—</div>
+        <div id="zoom-info">100%</div>
+      </div>
+    </div>
+
+    <!-- toolbar -->
+    <div class="px-5 pb-5 border-t border-slate-200 pt-4 grid grid-cols-1 lg:grid-cols-2 gap-4">
+
+      <!-- Calibration -->
+      <div class="rounded-lg ring-1 ring-slate-200 bg-slate-50/60 p-3">
+        <div class="flex items-center justify-between mb-2">
+          <h3 class="text-sm font-semibold text-slate-800">Scale-bar calibration</h3>
+          <span class="text-[10px] uppercase tracking-wider text-slate-500" id="cal-status">Not set</span>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="btn-auto-cal"  class="btn-secondary">Auto-detect 500 µm bar</button>
+          <button id="btn-manual-cal" class="btn-secondary">Pick two points…</button>
+          <label class="text-xs text-slate-600 ml-1">Bar length (µm)
+            <input id="cal-length" type="number" value="500" step="1" min="1"
+                   class="w-20 ml-1 px-2 py-1 rounded border border-slate-300 text-sm" />
+          </label>
+        </div>
+        <div class="mt-2 text-xs text-slate-600">
+          µm/pixel: <span id="cal-um-px" class="font-mono font-semibold text-slate-800">—</span>
+        </div>
+      </div>
+
+      <!-- ROI -->
+      <div class="rounded-lg ring-1 ring-slate-200 bg-slate-50/60 p-3">
+        <div class="flex items-center justify-between mb-2">
+          <h3 class="text-sm font-semibold text-slate-800">Region of interest</h3>
+          <span class="text-[10px] uppercase tracking-wider text-slate-500" id="roi-status">No ROI</span>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="btn-auto-roi" class="btn-secondary">Auto-detect cartilage</button>
+          <button id="btn-clear-roi" class="btn-secondary">Clear</button>
+        </div>
+        <div class="mt-2 text-xs text-slate-600">
+          Drag on the image to draw a rectangle. Drag inside to move, drag the handles at corners/edges to resize.
+        </div>
+        <div class="mt-2 text-xs font-mono text-slate-700" id="roi-coords">—</div>
+      </div>
+
+      <!-- Surface -->
+      <div class="rounded-lg ring-1 ring-slate-200 bg-slate-50/60 p-3">
+        <h3 class="text-sm font-semibold text-slate-800 mb-2">Articular surface</h3>
+        <div class="flex flex-wrap items-center gap-3">
+          <label class="inline-flex items-center gap-2 text-xs text-slate-700">
+            <input id="surface-mode" type="checkbox" checked class="rounded border-slate-400">
+            Auto-detect within ROI
+          </label>
+          <label class="text-xs text-slate-600">Smoothness (px)
+            <input id="surface-smooth" type="range" min="0" max="60" value="15" class="ml-2 align-middle">
+            <span id="surface-smooth-val" class="font-mono">15</span>
+          </label>
+          <label class="text-xs text-slate-600">Bg threshold
+            <input id="bg-threshold" type="range" min="5" max="120" value="25" class="ml-2 align-middle">
+            <span id="bg-threshold-val" class="font-mono">25</span>
+          </label>
+        </div>
+      </div>
+
+      <!-- Run -->
+      <div class="rounded-lg ring-1 ring-slate-200 bg-slate-50/60 p-3 flex items-center gap-3">
+        <button id="btn-compute" class="btn-primary flex-1">⚡ Compute profile</button>
+        <label class="inline-flex items-center gap-2 text-xs text-slate-700">
+          <input id="auto-update" type="checkbox" checked class="rounded border-slate-400">
+          Live update on ROI change
+        </label>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ RIGHT: Plot panel ============ -->
+  <section class="col-span-12 xl:col-span-5 bg-white rounded-2xl shadow-sm ring-1 ring-slate-200">
+    <div class="border-b border-slate-200 px-5 py-3 flex items-center justify-between">
+      <h2 class="font-semibold text-slate-900 flex items-center gap-2">
+        <span class="w-2.5 h-2.5 rounded-full bg-rose-500"></span>
+        Intensity–Depth Profile
+      </h2>
+      <div class="text-xs text-slate-500" id="plot-meta">No profile yet</div>
+    </div>
+
+    <div id="plot" class="px-3 py-3" style="height:420px;"></div>
+
+    <!-- Plot edit controls -->
+    <div class="px-5 pb-4 grid grid-cols-2 gap-x-5 gap-y-3 text-sm border-t border-slate-200 pt-4">
+      <label class="col-span-2">
+        <span class="text-xs font-medium text-slate-600">Plot title</span>
+        <input id="plot-title" type="text" value="Red intensity vs. depth from articular surface"
+               class="w-full mt-1 px-2 py-1.5 rounded border border-slate-300 text-sm">
+      </label>
+
+      <label>
+        <span class="text-xs font-medium text-slate-600">X-axis label</span>
+        <input id="x-label" type="text" value="Depth from articular surface (µm)"
+               class="w-full mt-1 px-2 py-1.5 rounded border border-slate-300 text-sm">
+      </label>
+      <label>
+        <span class="text-xs font-medium text-slate-600">Y-axis label</span>
+        <input id="y-label" type="text" value="Normalized red intensity (0–1)"
+               class="w-full mt-1 px-2 py-1.5 rounded border border-slate-300 text-sm">
+      </label>
+
+      <label>
+        <span class="text-xs font-medium text-slate-600">Font size: <span id="font-size-val" class="font-mono">12</span> pt</span>
+        <input id="font-size" type="range" min="8" max="22" value="12" class="w-full">
+      </label>
+      <label>
+        <span class="text-xs font-medium text-slate-600">Smoothing σ (px): <span id="smooth-val" class="font-mono">3</span></span>
+        <input id="smooth-sigma" type="range" min="0" max="30" value="3" class="w-full">
+      </label>
+
+      <label>
+        <span class="text-xs font-medium text-slate-600">Line color</span>
+        <input id="line-color" type="color" value="#dc2626" class="w-full h-9 rounded border border-slate-300">
+      </label>
+      <label>
+        <span class="text-xs font-medium text-slate-600">Y-scale</span>
+        <select id="y-scale" class="w-full mt-1 px-2 py-1.5 rounded border border-slate-300 text-sm">
+          <option value="linear">Linear</option>
+          <option value="log">Logarithmic</option>
+        </select>
+      </label>
+
+      <label class="inline-flex items-center gap-2 text-xs col-span-1">
+        <input id="show-raw" type="checkbox" checked class="rounded border-slate-400"> Show raw normalized
+      </label>
+      <label class="inline-flex items-center gap-2 text-xs col-span-1">
+        <input id="show-smoothed" type="checkbox" checked class="rounded border-slate-400"> Show smoothed
+      </label>
+      <label class="inline-flex items-center gap-2 text-xs col-span-1">
+        <input id="show-grid" type="checkbox" checked class="rounded border-slate-400"> Grid
+      </label>
+      <label class="inline-flex items-center gap-2 text-xs col-span-1">
+        <input id="show-fill" type="checkbox" checked class="rounded border-slate-400"> Fill under curve
+      </label>
+
+      <!-- Legend controls -->
+      <label class="col-span-1">
+        <span class="text-xs font-medium text-slate-600">Legend position</span>
+        <select id="legend-pos" class="w-full mt-1 px-2 py-1.5 rounded border border-slate-300 text-sm">
+          <option value="top-right">Top right</option>
+          <option value="top-center">Top center</option>
+          <option value="top-left">Top left</option>
+          <option value="top-outside">Top (outside plot)</option>
+          <option value="bottom-right">Bottom right</option>
+          <option value="bottom-center">Bottom center</option>
+          <option value="bottom-left">Bottom left</option>
+          <option value="bottom-outside">Bottom (outside plot)</option>
+          <option value="right-outside">Right (outside plot)</option>
+          <option value="hidden">Hidden</option>
+        </select>
+      </label>
+      <label class="col-span-1">
+        <span class="text-xs font-medium text-slate-600">Legend font size: <span id="legend-font-val" class="font-mono">11</span> pt</span>
+        <input id="legend-font" type="range" min="6" max="22" value="11" class="w-full">
+      </label>
+    </div>
+
+    <!-- Export -->
+    <div class="px-5 pb-5 border-t border-slate-200 pt-4">
+      <h3 class="text-sm font-semibold text-slate-800 mb-2">Export</h3>
+      <div class="flex flex-wrap gap-2">
+        <button id="btn-export-xlsx" class="btn-export">Excel (.xlsx)</button>
+        <button id="btn-export-csv"  class="btn-export">CSV</button>
+        <button id="btn-export-png"  class="btn-export">Plot PNG</button>
+        <button id="btn-export-svg"  class="btn-export">Plot SVG</button>
+        <button id="btn-export-roi"  class="btn-export">ROI image</button>
+        <button id="btn-export-meta" class="btn-export">Metadata JSON</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ Bottom: metrics + tips ============ -->
+  <section class="col-span-12 grid grid-cols-1 md:grid-cols-3 gap-5">
+    <div class="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm p-5">
+      <h3 class="text-sm font-semibold text-slate-900 mb-3">Profile metrics</h3>
+      <dl class="grid grid-cols-2 gap-y-1.5 text-sm">
+        <dt class="text-slate-500">Image size</dt>          <dd id="m-size"     class="font-mono text-slate-800 text-right">—</dd>
+        <dt class="text-slate-500">µm / pixel</dt>          <dd id="m-cal"      class="font-mono text-slate-800 text-right">—</dd>
+        <dt class="text-slate-500">ROI size (µm)</dt>       <dd id="m-roi"      class="font-mono text-slate-800 text-right">—</dd>
+        <dt class="text-slate-500">Max depth</dt>           <dd id="m-depth"    class="font-mono text-slate-800 text-right">—</dd>
+        <dt class="text-slate-500">Surface (top 20 µm)</dt> <dd id="m-surface"  class="font-mono text-slate-800 text-right">—</dd>
+        <dt class="text-slate-500">Peak intensity</dt>      <dd id="m-peak"     class="font-mono text-slate-800 text-right">—</dd>
+        <dt class="text-slate-500">Peak depth</dt>          <dd id="m-peakd"    class="font-mono text-slate-800 text-right">—</dd>
+        <dt class="text-slate-500">Half-max depth</dt>      <dd id="m-half"     class="font-mono text-slate-800 text-right">—</dd>
+        <dt class="text-slate-500">AUP (raw)</dt>           <dd id="m-aup"      class="font-mono text-slate-800 text-right">—</dd>
+      </dl>
+    </div>
+
+    <div class="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm p-5 md:col-span-2">
+      <h3 class="text-sm font-semibold text-slate-900 mb-2">Quick tips</h3>
+      <ul class="text-sm text-slate-700 space-y-1 list-disc pl-5">
+        <li>The 500 µm scale-bar overlay is detected automatically; if your bar is a different length, change <em>Bar length (µm)</em> before clicking <em>Auto-detect</em>.</li>
+        <li>Use <em>Pick two points…</em> if there is no white scale bar — click the two endpoints of any known-length feature on the image.</li>
+        <li><em>Auto-detect cartilage</em> chooses an ROI that covers the tissue while excluding the scale-bar overlay strip.</li>
+        <li>The articular surface is detected per column inside the ROI as the topmost tissue pixel; depth=0 follows the curve of the surface, not a flat line.</li>
+        <li>All processing runs in your browser — images never leave your machine.</li>
+      </ul>
+    </div>
+  </section>
+
+  <footer class="col-span-12 py-6 text-center text-xs text-slate-500">
+    Cartilage IF — Depth-Profile Analyzer · client-side, no upload to any server · MIT-licensed.
+  </footer>
+</main>
+
+<!-- Help modal -->
+<div id="help-modal" class="fixed inset-0 z-50 hidden bg-black/60 backdrop-blur-sm">
+  <div class="absolute inset-0 grid place-content-center p-4">
+    <div class="bg-white rounded-2xl max-w-2xl w-full p-6 ring-1 ring-slate-200 shadow-xl">
+      <div class="flex items-start justify-between">
+        <h3 class="text-lg font-bold text-slate-900">How it works</h3>
+        <button id="help-close" class="text-slate-400 hover:text-slate-700">✕</button>
+      </div>
+      <div class="mt-3 text-sm text-slate-700 space-y-3">
+        <p><strong>Goal.</strong> Convert an immunofluorescence image of cartilage into a 0–1 normalized depth profile of red-channel intensity, measured from the articular surface inward — analogous to Fig. 4 of Geiger <em>et al.</em>, <em>Sci. Transl. Med.</em> 2018.</p>
+        <ol class="list-decimal pl-5 space-y-1">
+          <li>Drop or select an IF image (PNG / JPG / TIFF).</li>
+          <li>Calibrate µm/pixel — auto-detect the 500 µm scale bar, or click two endpoints of any known-length feature.</li>
+          <li>Pick an ROI — drag a rectangle on the image, or click <em>Auto-detect cartilage</em>.</li>
+          <li>The articular surface is found per column as the topmost tissue pixel inside the ROI; depth follows the surface curve.</li>
+          <li>The red channel is averaged across columns at every depth and min–max normalized to [0, 1]. The plot updates live as you move the ROI.</li>
+          <li>Edit titles, axes, font size, smoothing, colors, and y-scale on the right; export Excel / CSV / PNG / SVG / annotated image.</li>
+        </ol>
+        <p class="text-xs text-slate-500">Equations: P(d)= Σ_c R̃(d,c)·ROĨ(d,c)/Σ_c ROĨ(d,c); Pₙ(d)=(P(d)−Pmin)/(Pmax−Pmin).</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Toast -->
+<div id="toast" class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 hidden px-4 py-2 rounded-lg bg-slate-900 text-white text-sm shadow-xl"></div>
+
+<script src="assets/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,95 @@
+/* ---------- Custom UI primitives layered on Tailwind ---------- */
+
+.btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.55rem 1rem;
+  border-radius: 0.6rem;
+  background: linear-gradient(180deg, #e11d48 0%, #be123c 100%);
+  color: #ffffff;
+  font-size: 0.85rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  box-shadow: 0 1px 0 rgba(255,255,255,0.15) inset, 0 2px 6px rgba(190,18,60,0.25);
+  border: 1px solid #9f1239;
+  transition: filter 0.15s, transform 0.05s;
+}
+.btn-primary:hover  { filter: brightness(1.05); }
+.btn-primary:active { transform: translateY(1px); }
+
+.btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.4rem 0.75rem;
+  border-radius: 0.5rem;
+  background: #ffffff;
+  color: #1f2937;
+  font-size: 0.78rem;
+  font-weight: 500;
+  border: 1px solid #cbd5e1;
+  box-shadow: 0 1px 0 rgba(15, 23, 42, 0.04);
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+.btn-secondary:hover  { background: #f1f5f9; }
+.btn-secondary:active { background: #e2e8f0; }
+
+.btn-export {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.4rem 0.85rem;
+  border-radius: 0.5rem;
+  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+  color: #0f172a;
+  font-size: 0.8rem;
+  font-weight: 500;
+  border: 1px solid #cbd5e1;
+  box-shadow: 0 1px 0 rgba(15, 23, 42, 0.04);
+  transition: all 0.15s;
+}
+.btn-export:hover   { background: #e0e7ff; border-color: #6366f1; color: #312e81; }
+.btn-export:active  { transform: translateY(1px); }
+.btn-export[disabled] {
+  opacity: 0.55; pointer-events: none;
+}
+
+.btn-primary[disabled],
+.btn-secondary[disabled] {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+/* ---------- Range slider, color input refinements ---------- */
+input[type="range"] { accent-color: #dc2626; }
+
+/* ---------- Drag-over state for the dropzone ---------- */
+#dropzone.dragover {
+  border-color: #dc2626;
+  background-color: #fef2f2;
+}
+
+/* ---------- Plot container ---------- */
+#plot {
+  min-height: 380px;
+}
+
+/* ---------- Empty stage ---------- */
+#stage-wrap {
+  background-image: linear-gradient(45deg, #1e293b 25%, transparent 25%),
+                    linear-gradient(-45deg, #1e293b 25%, transparent 25%),
+                    linear-gradient(45deg, transparent 75%, #1e293b 75%),
+                    linear-gradient(-45deg, transparent 75%, #1e293b 75%);
+  background-size: 24px 24px;
+  background-position: 0 0, 0 12px, 12px -12px, -12px 0;
+  background-color: #0f172a;
+}
+
+/* ---------- Cursor states for ROI handles ---------- */
+.cursor-ew  { cursor: ew-resize !important; }
+.cursor-ns  { cursor: ns-resize !important; }
+.cursor-nwse { cursor: nwse-resize !important; }
+.cursor-nesw { cursor: nesw-resize !important; }
+.cursor-move { cursor: move !important; }
