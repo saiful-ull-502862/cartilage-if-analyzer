@@ -402,16 +402,18 @@
     <p class="hint">Analyse each image in the <b>Depth profile</b> tab and press <b>Add to batch</b>, or add many images at once with the current settings and review them with <b>Open</b>. Each sample counts once (n = samples, not pixels or columns).</p>
   </div>
   <div class="card plot-card">
-    <div class="card-head"><h3>Group comparison</h3><span class="meta" id="cmp-meta"></span></div>
+    <div class="card-head"><h3>Comparison</h3><span class="meta" id="cmp-meta"></span></div>
     <div id="plot-cmp" class="plot tall"></div>
     <div class="controls grid3">
       <label class="field"><span class="fl">X axis</span>
 <select data-s="cmp.xMode" data-effect="compare"><option value="pct">Depth (% of thickness)</option><option value="um">Depth (µm)</option></select></label>
       <label class="field"><span class="fl">Y axis</span>
 <select data-s="cmp.yMode" data-effect="compare" id="sel-cmp-ymode"></select></label>
+      <label class="field"><span class="fl">Colour by</span>
+<select data-s="cmp.colorBy" data-effect="compare"><option value="auto">Auto (each sample, unless groups have several)</option><option value="sample">Sample: every sample its own colour</option><option value="group">Group: mean ± band per group</option></select></label>
       <label class="field"><span class="fl">Band</span>
-<select data-s="cmp.band" data-effect="compare"><option value="sd">± SD</option><option value="sem">± SEM</option><option value="none">None</option></select></label>
-      <label class="tog"><input type="checkbox" data-s="cmp.showSamples" data-type="bool" data-effect="compare" /> Show individual samples</label>
+<select data-s="cmp.band" data-effect="compare" id="cmp-band"><option value="sd">± SD</option><option value="sem">± SEM</option><option value="none">None</option></select></label>
+      <label class="tog" id="cmp-show-samples"><input type="checkbox" data-s="cmp.showSamples" data-type="bool" data-effect="compare" /> Show individual samples</label>
       <label class="field"><span class="fl">X max</span>
 <input type="number" data-s="cmp.xMax" data-type="num" data-effect="compare" placeholder="auto" step="any" /></label>
     </div>

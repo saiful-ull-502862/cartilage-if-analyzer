@@ -133,7 +133,7 @@ bindControls(document, S, (path, v, effect) => {
     case "display": rebuildDisplay(); break;
     case "render": viewer.showOverlay = S.view.overlay; viewer.requestRender(); break;
     case "overlay": buildOverlay(); break;
-    case "compare": batch.drawCompare(); break;
+    case "compare": batch.render(); break;
   }
 });
 for (const sel of ["#sel-ymode", "#sel-cmp-ymode"]) $(sel).innerHTML = Object.entries(Y_MODES).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join("");

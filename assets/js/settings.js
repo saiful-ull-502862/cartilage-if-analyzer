@@ -1,6 +1,6 @@
 // Settings model: defaults, persistence, and two-way binding to [data-s] controls.
 
-export const APP_VERSION = "2.1.0";
+export const APP_VERSION = "2.2.0";
 
 export const DEFAULTS = {
   signalChannel: 0, displayGain: 1,
@@ -21,7 +21,7 @@ export const DEFAULTS = {
   export: { wMm: 160, hMm: 100, dpi: 300 },
   p3: { type: "surface", cmap: "Inferno", zMode: "bgsub", latBin: 4, depBin: null, sigma: 1, zAspect: 0.6, cbar: true, invert: true },
   batch: { roiMode: "auto", calMode: "image" },
-  cmp: { xMode: "pct", yMode: "surface", band: "sd", showSamples: true, xMax: null },
+  cmp: { xMode: "pct", yMode: "surface", band: "sd", showSamples: true, xMax: null, colorBy: "auto" },
 };
 
 const KEY = "cartilage-if-analyzer.settings.v2";

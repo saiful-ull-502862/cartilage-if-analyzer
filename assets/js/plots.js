@@ -137,6 +137,29 @@ export function draw3D(el, result, P) {
 }
 
 export const GROUP_COLORS = ["#dc2626", "#2563eb", "#16a34a", "#9333ea", "#ea580c", "#0891b2", "#be185d", "#4d7c0f", "#475569", "#a16207"];
+// Colour-blind-safe sample colours (Okabe–Ito, then Tol); after 12 samples the line style changes too.
+export const SAMPLE_COLORS = ["#0072B2", "#E69F00", "#009E73", "#CC79A7", "#D55E00", "#56B4E9", "#000000", "#882255", "#44AA99", "#999933", "#AA4499", "#6699CC"];
+export const SAMPLE_DASHES = ["solid", "dash", "dot", "dashdot"];
+
+/** One coloured line per sample: samples = [{name, group, color, dash, x, y}] */
+export function drawSampleCompare(el, samples, P, xLabel, yLabel) {
+  if (!samples.length) { emptyPlot(el, "Add samples to the batch to compare them"); return; }
+  const traces = samples.map(smp => ({
+    x: smp.x, y: smp.y.map(v => Number.isNaN(v) ? null : v), mode: "lines",
+    line: { color: smp.color, width: 2.2, dash: smp.dash },
+    name: smp.group && smp.group !== smp.name ? `${smp.name} · ${smp.group}` : smp.name,
+    hovertemplate: `${smp.name}<br>%{x:.1f}, %{y:.3f}<extra></extra>`,
+  }));
+  const many = samples.length > 6;
+  Plotly().react(el, traces, {
+    font: { family: "Arial", size: 12 }, margin: { l: 70, r: many ? 220 : 20, t: 20, b: 58 },
+    xaxis: { title: { text: xLabel }, ticks: "outside", showline: true, linecolor: "#334155", gridcolor: "#e2e8f0", range: P.xMax != null ? [0, P.xMax] : undefined },
+    yaxis: { title: { text: yLabel }, ticks: "outside", showline: true, linecolor: "#334155", gridcolor: "#e2e8f0", zeroline: false },
+    legend: many ? { x: 1.02, y: 1, xanchor: "left", yanchor: "top", font: { size: 11 } }
+      : { x: 0.99, y: 0.99, xanchor: "right", yanchor: "top", bgcolor: "rgba(255,255,255,.85)", bordercolor: "#e2e8f0", borderwidth: 1 },
+    paper_bgcolor: "#fff", plot_bgcolor: "#fff", hovermode: "closest",
+  }, CONFIG);
+}
 
 /** Group comparison: series = [{group, color, x, mean, band, samples:[{name, x, y}]}] */
 export function drawCompare(el, series, P, xLabel, yLabel) {
