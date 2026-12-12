@@ -61,17 +61,28 @@ export function analyze(img, userParams) {
   if (sm === "manual" && p.surface.line && p.surface.line.length >= 2) {
     surf = polylineAtColumns(p.surface.line, x0, w);
   } else if (sm === "flat") {
-    surf = new Float64Array(w);
-    for (let x = 0; x < w; x++) {             // top of the ROI shape in each column
-      let top = NaN;
-      for (let y = 0; y < h; y++) if (region[y * w + x]) { top = y0 + y; break; }
-      surf[x] = top;
-    }
+    // top edge of the ROI shape, sub-pixel: the upper envelope of the polygon (or the rectangle top)
+    surf = new Float64Array(w).fill(NaN);
+    if (p.roi.type === "poly") {
+      const P = p.roi.points;
+      for (let x = 0; x < w; x++) {
+        const cx = x0 + x + 0.5; let top = Infinity;
+        for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
+          const a = P[j], b = P[i];
+          if ((a.x <= cx && b.x > cx) || (b.x <= cx && a.x > cx)) top = Math.min(top, a.y + (cx - a.x) * (b.y - a.y) / (b.x - a.x));
+        }
+        if (Number.isFinite(top)) surf[x] = Math.max(top, y0);
+      }
+    } else surf.fill(p.roi.y);
   } else {
     if (sm === "manual") warnings.push("Surface line not drawn — using auto-detection.");
     const ch = channels[Math.min(p.surface.channel ?? p.signalChannel, channels.length - 1)];
-    const det = detectSurface(ch, W, box, p.roi.type === "poly" ? region : null, p.surface);
+    // exclusions (e.g. a scale-bar box) hide the surface: detect only where the ROI is not excluded
+    let surfRegion = null;
+    if (p.roi.type === "poly" || excl.some(v => v)) { surfRegion = new Uint8Array(N); for (let i = 0; i < N; i++) surfRegion[i] = region[i] && !excl[i] ? 1 : 0; }
+    const det = detectSurface(ch, W, box, surfRegion, p.surface);
     surf = det.y; surfThreshold = det.threshold;
+    if (det.roiInsideTissue) warnings.push("The ROI starts inside the tissue, so its top edge was used as the surface. Extend the ROI upward to include some empty slide.");
   }
   // columns with no ROI pixels have no surface
   for (let x = 0; x < w; x++) { let any = 0; for (let y = 0; y < h && !any; y++) any = region[y * w + x]; if (!any) surf[x] = NaN; }
@@ -184,10 +195,10 @@ export function analyze(img, userParams) {
     const vals = [];
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const i = y * w + x;
-      if (labels[i] === LABEL.ABOVE_SURFACE && y0 + y < surf[x] - 3) vals.push(sig[(y0 + y) * W + x0 + x]);
+      if (labels[i] === LABEL.ABOVE_SURFACE && y0 + y < surf[x] - 2) vals.push(sig[(y0 + y) * W + x0 + x]);
     }
-    if (vals.length >= 100) { const r = robustStats(vals); background = { mean: r.median, sd: r.sd, n: r.n, source: "auto (slide above surface)" }; }
-    else warnings.push("Background: not enough slide above the surface inside the ROI (need ≥100 px). Extend the ROI upward, draw a background region, or enter a value.");
+    if (vals.length >= 50) { const r = robustStats(vals); background = { mean: r.median, sd: r.sd, n: r.n, source: "auto (slide above surface)" }; }
+    else warnings.push("Background: not enough slide above the surface inside the ROI (need ≥50 px). Extend the ROI upward, draw a background region, or enter a value.");
   } else if (bg.mode === "region" && bg.region) {
     const r = bg.region, vals = [];
     for (let y = Math.max(0, Math.floor(r.y)); y < Math.min(H, Math.ceil(r.y + r.h)); y++)

@@ -31,7 +31,8 @@ function makeImage({ W = 420, H = 420, top = 60, amp = 0, thick = 220, f = d => 
   }
   return { W, H, channels: [ch], maxVal: 65535, isRGB8: false };
 }
-const valueAt = (prof, depth) => { let b = 0; for (let i = 0; i < prof.x.length; i++) if (Math.abs(prof.x[i] - depth) < Math.abs(prof.x[b] - depth)) b = i; return prof.mean[b]; };
+const nearest = (prof, depth) => { let b = 0; for (let i = 0; i < prof.x.length; i++) if (Math.abs(prof.x[i] - depth) < Math.abs(prof.x[b] - depth)) b = i; return b; };
+const valueAt = (prof, depth) => prof.mean[nearest(prof, depth)];
 
 test("geometric mask gives an unbiased profile through the dim deep zone", () => {
   const img = makeImage({ amp: 12, offset: 100 });      // camera dark offset keeps noise unclipped
@@ -39,8 +40,9 @@ test("geometric mask gives an unbiased profile through the dim deep zone", () =>
     window: { startUm: 0, endUm: 215 }, depthMode: "vertical" });
   const truth = d => 120 * Math.exp(-d / 40);
   for (const d of [10, 40, 80, 120, 160, 200]) {
-    const got = valueAt(r.profileUm, d) - 100;
-    assert.ok(Math.abs(got - truth(d)) < Math.max(1.5, 0.03 * truth(d)), `depth ${d}: got ${got.toFixed(1)} vs ${truth(d).toFixed(1)}`);
+    const b = nearest(r.profileUm, d), xc = r.profileUm.x[b];
+    const got = r.profileUm.mean[b] - 100;
+    assert.ok(Math.abs(got - truth(xc)) < Math.max(1.5, 0.03 * truth(xc)), `depth ${xc}: got ${got.toFixed(1)} vs ${truth(xc).toFixed(1)}`);
   }
   assert.ok(r.profileUm.x.at(-1) > 210, "profile reaches the depth limit");
 });
@@ -131,4 +133,32 @@ test("exponential fit with a baseline recovers λ despite tissue autofluorescenc
   const m = computeMetrics({ x, mean, sd, n }, null, { bg: { mean: 0, sd: 1 } });
   assert.ok(Math.abs(m.expLambda - 80) < 1, `λ=${m.expLambda}`);
   assert.ok(Math.abs(m.expC - 20) < 0.5);
+});
+
+test("ruler scale bar: tick-centre length and the black label box (with coloured text fringes) are found", () => {
+  const W = 600, H = 400, rgba = new Uint8ClampedArray(W * H * 4);
+  for (let i = 0; i < W * H; i++) { rgba[4 * i] = 120; rgba[4 * i + 3] = 255; }           // red tissue everywhere
+  const put = (x, y, r, g, b) => { const i = (y * W + x) * 4; rgba[i] = r; rgba[i + 1] = g; rgba[i + 2] = b; };
+  for (let y = 300; y < 400; y++) for (let x = 330; x < 600; x++) put(x, y, 0, 0, 0);      // label box
+  for (let y = 385; y < 388; y++) for (let x = 345; x < 590; x++) put(x, y, 255, 255, 255); // bar line
+  for (const cx of [346, 394.6, 443.2, 491.8, 540.4, 588]) for (let y = 377; y < 385; y++) for (let dx = -1; dx <= 1; dx++) put(Math.round(cx) + dx, y, 255, 255, 255);
+  for (let y = 320; y < 350; y++) for (let x = 340; x < 590; x += 9) { put(x, y, 230, 230, 230); put(x + 1, y, 40, 130, 200); put(x + 2, y, 230, 200, 150); } // text with fringes
+  const b = detectScaleBar(rgba, W, H);
+  assert.equal(b.ticks, 6);
+  assert.ok(Math.abs(b.lengthPx - 242) <= 1, `len ${b.lengthPx}`);
+  assert.ok(b.box.x <= 331 && b.box.y <= 301 && b.box.x + b.box.w >= 599 && b.box.y + b.box.h >= 399, JSON.stringify(b.box));
+  assert.ok(b.box.x >= 326 && b.box.y >= 296, "box does not leak into tissue");
+});
+
+test("a polygon ROI whose top edge follows the surface gives the same profile as auto-detection", () => {
+  const img = makeImage({ amp: 15, offset: 100 });
+  const roi = { type: "rect", x: 20, y: 20, w: 380, h: 250 };
+  const auto = analyze(img, { roi, umPerPx: 1, window: { endUm: 200 }, depthMode: "vertical" });
+  const top = []; for (let x = 20; x <= 400; x += 8) top.push({ x, y: 60 + 15 * Math.sin(2 * Math.PI * x / 420) });
+  const poly = { type: "poly", points: [...top, { x: 400, y: 270 }, { x: 20, y: 270 }] };
+  const fit = analyze(img, { roi: poly, umPerPx: 1, window: { endUm: 200 }, depthMode: "vertical", surface: { mode: "flat" }, background: { mode: "manual", value: 104 } });
+  for (const d of [5, 40, 120]) {
+    const a = valueAt(auto.profileUm, d), b = valueAt(fit.profileUm, d);
+    assert.ok(Math.abs(a - b) < Math.max(1.5, 0.03 * (a - 100)), `depth ${d}: auto ${a.toFixed(1)} vs polygon ${b.toFixed(1)}`);
+  }
 });

@@ -23,12 +23,21 @@ The page must be served over http(s), not opened as `file://`, because the analy
 | Depth | Straight down the column | Perpendicular to the surface (exact distance transform) or straight down |
 | Thickness-normalized depth | Divided by the end of the averaged curve | Divided by the local thickness: to the drawn boundary, the depth limit, or the deepest tissue in that column |
 | Surface detection | First pixel above threshold | Sub-pixel half-maximum edge, rejects debris, can be drawn by hand |
-| Images | 8-bit, browser colour-managed; TIFF did not load in Chrome, Edge or Firefox | Raw values; 8/16/32-bit and multi-channel TIFF; pixel size read from ImageJ, OME or TIFF metadata |
+| Images | 8-bit, browser colour-managed; TIFF did not load in Chrome, Edge or Firefox | Raw values; 8/16/32-bit, multi-channel, tiled, BigTIFF and compressed TIFF, 16-bit PNG; pixel size read from ImageJ, OME or TIFF metadata |
 | Normalization | Min–max only | Raw, background-subtracted, I/I₀ (surface), I/peak, min–max |
 | Statistics | Mean only | Mean ± SD and pixel count per bin; background median ± robust SD |
 | Metrics | Peak, half-max, area | Plus 1/e depth, detection-limit depth, exponential λ, erfc fit → D_eff, zone means |
 | Workflow | Two separate pages | One app with Profile, 3D and Batch & compare tabs, zoom/pan, polygon ROI, exclusion areas, undo/redo, saved sessions |
 | Batch | Not available | Many images, groups, mean ± SD/SEM across samples, tidy Excel/CSV output |
+
+## What's new in v2.1 (tested on real lab images)
+
+- **Fit ROI to surface:** the rectangle becomes a polygon whose top edge follows the articular surface. You can drag its points, depth is measured from that edge, and the slide strip above becomes the background region.
+- **Ruler scale bars** ("0 µm 500" with tick marks), horizontal or vertical: measured centre-to-centre between the end ticks. The black label box behind the ruler is **excluded automatically**, so it no longer counts as dark tissue.
+- **Rotate / flip** so the surface is at the top. The orientation is saved in sessions.
+- **More reliable surface detection:** the threshold is set relative to the slide, so dim surfaces and bright bone no longer confuse it. Columns where the surface is hidden (e.g. under a label box) are left out instead of being given a false surface.
+- **Deep-rise warning:** a sharp signal jump at depth (bone or calcified cartilage) is flagged, with a one-click **Set End**. Half-max, 1/e and the decay fits stop at the onset of the jump.
+- **Images that would not load now do:** TIFF decoding moved from UTIF to geotiff.js, which adds BigTIFF, planar, Zstd, LERC and very large files, and fixes 16-bit LZW predictor values. 16-bit PNGs keep their full values. You can drop a file anywhere on the page, and Zeiss/Nikon/Leica/Olympus files get instructions for exporting a TIFF.
 
 ## Workflow
 
@@ -97,14 +106,15 @@ assets/js/xlsx.js          dependency-free .xlsx/.csv writer
 assets/js/worker.js        analysis Web Worker
 assets/js/demo.js          synthetic demo image
 assets/js/core/            analysis core (DOM-free, unit-tested)
-assets/vendor/             Plotly 4.3.1, UTIF 3.1.0, fflate 0.8.4 (MIT)
+assets/vendor/             Plotly 4.3.1, geotiff.js 3.0.5, fflate 0.8.4 (MIT)
 tests/core.test.mjs        synthetic-image tests (run in CI)
 ```
 
 ## Limitations
 
-- PNG and JPEG are 8-bit, and JPEG compression changes intensities. Use the original TIFF for quantification.
-- The articular surface is assumed to face up in the ROI; rotate the image first if it doesn't.
+- JPEG compression changes intensities, and screenshots or exported PNGs are 8-bit. Use the original TIFF for quantification when you have it.
+- Proprietary microscope formats (.czi, .nd2, .lif, .oib, …) cannot be read in a browser. Save them as TIFF from Fiji/ImageJ first.
+- The articular surface must face up in the ROI. Use the rotate/flip buttons in step 1 if it doesn't.
 - For Z-stacks, only the first slice of each channel is used. Export a projection or a single slice.
 - The erfc fit assumes diffusion into a thick tissue from a constant surface concentration. With binding or carrier-mediated uptake, treat D_eff as an effective, comparative value.
 

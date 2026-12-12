@@ -43,8 +43,8 @@ export function normalizeProfile(prof, mode, ref) {
   };
 }
 
-function firstBelow(x, y, startIdx, level) {
-  for (let i = startIdx; i < y.length; i++) {
+function firstBelow(x, y, startIdx, level, endX = Infinity) {
+  for (let i = startIdx; i < y.length && x[i] <= endX; i++) {
     if (Number.isNaN(y[i])) continue;
     if (y[i] <= level) {
       // linear interpolation between i-1 and i
@@ -71,13 +71,32 @@ export function computeMetrics(profUm, profNorm, opts = {}) {
 
   out.maxDepth = x[x.length - 1];
   out.I0 = surfaceValue(x, v, opts.surfaceUm ?? 10);
+  // Penetration is measured from the near-surface peak: search the first part of the profile only,
+  // so bright bone / calcified cartilage at depth cannot become "the peak".
+  const span = x[x.length - 1] - x[0];
+  const searchTo = x[0] + (opts.peakSearchUm > 0 ? opts.peakSearchUm : 0.3 * span);
   let pk = -Infinity, pi = 0;
-  for (let i = 0; i < vs.length; i++) if (vs[i] > pk) { pk = vs[i]; pi = i; }
-  out.peak = pk; out.peakDepth = x[pi];
+  for (let i = 0; i < vs.length && (x[i] <= searchTo || i < 3); i++) if (vs[i] > pk) { pk = vs[i]; pi = i; }
+  out.peak = pk; out.peakDepth = x[pi]; out.peakSearchUm = searchTo - x[0];
+  // does the signal climb again deeper down? (typical when subchondral bone is inside the window)
+  let gk = -Infinity, gi = pi;
+  for (let i = pi; i < vs.length; i++) if (vs[i] > gk) { gk = vs[i]; gi = i; }
+  if (gi > pi) {
+    let vk = Infinity, vi = pi;
+    for (let i = pi; i <= gi; i++) if (vs[i] < vk) { vk = vs[i]; vi = i; }
+    const rise = gk - vk, ref = Math.max(Math.abs(pk), 1e-9);
+    // onset of the rise: walk back from the deep maximum to where it is within 15 % of the valley
+    let on = gi;
+    while (on > vi && vs[on - 1] > vk + 0.15 * rise) on--;
+    const steep = x[gi] - x[on] < 0.3 * span;      // a step (bone / calcified cartilage), not a gradual trend
+    if (rise > 0.25 * ref && gk > 0.6 * pk && vi < gi && steep)
+      out.deepRise = { depth: x[gi], value: gk, onsetDepth: x[on], valleyDepth: x[vi], valley: vk };
+  }
   const floor = opts.bg ? 0 : Math.min(...Array.from(vs).filter(t => !Number.isNaN(t)));
-  out.halfMaxDepth = firstBelow(x, vs, pi, floor + 0.5 * (pk - floor));
-  out.eDepth = firstBelow(x, vs, pi, floor + (pk - floor) / Math.E);
-  out.lodDepth = bgSd ? firstBelow(x, vs, pi, 3 * bgSd) : null;
+  const stopAt = out.deepRise ? out.deepRise.onsetDepth : Infinity;     // never "reach" a level inside bone
+  out.halfMaxDepth = firstBelow(x, vs, pi, floor + 0.5 * (pk - floor), stopAt);
+  out.eDepth = firstBelow(x, vs, pi, floor + (pk - floor) / Math.E, stopAt);
+  out.lodDepth = bgSd ? firstBelow(x, vs, pi, 3 * bgSd, stopAt) : null;
 
   // mean over the analysed window, area under profile
   let s = 0, n = 0, auc = 0;
@@ -91,17 +110,19 @@ export function computeMetrics(profUm, profNorm, opts = {}) {
   // Decay fits from the peak to the end of the window, each with a constant baseline C
   // (tissue autofluorescence / unbound background):  I = A·exp(−x/λ) + C  and  I = C0·erfc(x/L) + C.
   const fx = [], fy = [];
-  for (let i = pi; i < v.length; i++) if (!Number.isNaN(v[i])) { fx.push(x[i] - x[pi]); fy.push(v[i]); }
+  const fitEnd = out.deepRise ? out.deepRise.onsetDepth : Infinity;     // do not fit through a deep rise
+  for (let i = pi; i < v.length && x[i] <= fitEnd; i++) if (!Number.isNaN(v[i])) { fx.push(x[i] - x[pi]); fy.push(v[i]); }
   const xmax = fx.length ? fx[fx.length - 1] : 0;
   if (fx.length >= 6 && xmax > 0) {
     const e = fitBasis(fx, fy, (t, k) => Math.exp(-t / k), xmax);
-    if (e && e.a > 0) { out.expLambda = e.k; out.expR2 = e.r2; out.expA = e.a; out.expC = e.c; }
+    if (e && e.a > 0 && e.k <= 3 * xmax) { out.expLambda = e.k; out.expR2 = e.r2; out.expA = e.a; out.expC = e.c; }
+    else out.expNoDecay = true;               // decay length far beyond the window: not identifiable
   }
   const ex = [], ey = [];
-  for (let i = 0; i < v.length; i++) if (!Number.isNaN(v[i])) { ex.push(x[i]); ey.push(v[i]); }
+  for (let i = 0; i < v.length && x[i] <= fitEnd; i++) if (!Number.isNaN(v[i])) { ex.push(x[i]); ey.push(v[i]); }
   if (ex.length >= 6 && pk > 0) {
     const f = fitBasis(ex, ey, (t, k) => erfc(t / k), ex[ex.length - 1]);
-    if (f && f.a > 0) {
+    if (f && f.a > 0 && f.k <= 3 * ex[ex.length - 1]) {
       out.erfcL = f.k; out.erfcC0 = f.a; out.erfcC = f.c; out.erfcR2 = f.r2;
       if (opts.timeH > 0) out.Deff = (f.k * f.k) / (4 * opts.timeH * 3600);   // µm²/s
     }

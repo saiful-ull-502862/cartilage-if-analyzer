@@ -7,11 +7,9 @@ import { LABEL } from "./core/analysis.js";
 import { Viewer, TOOLS, fmtDepth } from "./viewer.js";
 import { drawProfile, draw3D, emptyPlot, downloadPlot, xAxisLabel } from "./plots.js";
 import { makeXlsx, makeCsv, download } from "./xlsx.js";
-import { unzlibSync } from "../vendor/fflate.mjs";
 import { initBatch } from "./batch.js";
 import { makeDemoImage } from "./demo.js";
 
-self.__inflate = (d) => unzlibSync(d);
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 
@@ -157,11 +155,17 @@ $("#btn-open").onclick = $("#btn-open-2").onclick = () => $("#file-input").click
 $("#dropzone").onclick = () => $("#file-input").click();
 $("#dropzone").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("#file-input").click(); } };
 $("#file-input").onchange = (e) => { const f = e.target.files[0]; if (f) openFile(f); e.target.value = ""; };
-for (const t of [$("#dropzone"), $("#viewer")]) {
-  t.addEventListener("dragover", e => { e.preventDefault(); $("#dropzone").classList.add("drag"); });
-  t.addEventListener("dragleave", () => $("#dropzone").classList.remove("drag"));
-  t.addEventListener("drop", e => { e.preventDefault(); $("#dropzone").classList.remove("drag"); const f = e.dataTransfer.files[0]; if (f) openFile(f); });
-}
+// Drop anywhere: without this, a file dropped outside the drop zone makes the browser leave the app.
+window.addEventListener("dragover", e => { e.preventDefault(); $("#dropzone").classList.add("drag"); });
+window.addEventListener("dragleave", e => { if (!e.relatedTarget) $("#dropzone").classList.remove("drag"); });
+window.addEventListener("drop", e => {
+  e.preventDefault(); $("#dropzone").classList.remove("drag");
+  const files = [...(e.dataTransfer?.files || [])];
+  if (!files.length) return;
+  if (A.tab === "batch") { batch.addFiles(files); return; }
+  if (files.length > 1) toast(`Opened the first of ${files.length} files — use Batch & compare to analyse several at once`);
+  openFile(files[0]);
+});
 $("#btn-demo").onclick = () => setImage(makeDemoImage(), null, { autoRoi: true });
 
 export async function openFile(file, opts = {}) {
@@ -175,8 +179,49 @@ export async function openFile(file, opts = {}) {
   } finally { $("#busy").hidden = true; $("#busy").textContent = "Analysing…"; }
 }
 
-async function setImage(img, file, opts = {}) {
+// ---- orientation: rotate / flip the decoded channels so the articular surface is on top
+export function orientImage(img, ops) {
+  let { W, H } = img, chans = img.channels;
+  for (const op of ops) {
+    const n = W * H, out = chans.map(c => new c.constructor(n));
+    let W2 = W, H2 = H;
+    if (op === "cw" || op === "ccw") { W2 = H; H2 = W; }
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      let x2 = x, y2 = y;
+      if (op === "cw") { x2 = H - 1 - y; y2 = x; }
+      else if (op === "ccw") { x2 = y; y2 = W - 1 - x; }
+      else if (op === "flipV") y2 = H - 1 - y;
+      else if (op === "flipH") x2 = W - 1 - x;
+      const s = y * W + x, d = y2 * W2 + x2;
+      for (let k = 0; k < chans.length; k++) out[k][d] = chans[k][s];
+    }
+    chans = out; W = W2; H = H2;
+  }
+  return { ...img, W, H, channels: chans };
+}
+function simplifyOps(ops) {     // keep the list short: 4 quarter turns or 2 flips cancel out
+  const out = [];
+  for (const op of ops) {
+    const last = out[out.length - 1];
+    if ((op === "cw" && last === "ccw") || (op === "ccw" && last === "cw") || (op === last && (op === "flipV" || op === "flipH"))) out.pop();
+    else out.push(op);
+    const k = out.length;
+    if (k >= 4 && out.slice(k - 4).every(o => o === op) && (op === "cw" || op === "ccw")) out.splice(k - 4, 4);
+  }
+  return out;
+}
+const OP_LABEL = { cw: "rotated 90° clockwise", ccw: "rotated 90° counter-clockwise", flipV: "flipped vertically", flipH: "mirrored" };
+$$("[data-orient]").forEach(b => b.addEventListener("click", () => {
+  if (!A.rawImg) return;
+  const ops = simplifyOps([...(A.orientOps || []), b.dataset.orient]);
+  setImage(A.rawImg, A.file, { orient: ops, batchId: A.batchCurrentId, keepCal: true });
+}));
+
+async function setImage(rawImg, file, opts = {}) {
   clearBanner("decode");
+  A.rawImg = rawImg;
+  A.orientOps = opts.orient ?? opts.session?.orientation ?? [];
+  const img = A.orientOps.length ? orientImage(rawImg, A.orientOps) : rawImg;
   A.img = img; A.file = file; A.ann = emptyAnn(); A.result = null; A.metrics = null;
   A.history = []; A.future = []; A.batchCurrentId = opts.batchId ?? null;
   const prevCal = { ...A.cal };
@@ -197,10 +242,16 @@ async function setImage(img, file, opts = {}) {
 
   // calibration: metadata → scale bar → carry over a manually set value
   A.cal.bar = null;
-  if (img.umPerPxMeta) setCalibration(img.umPerPxMeta, img.metaSource, null, false);
+  const bar0 = img.bitDepth === 8 ? detectScaleBar(rawRGBA(img), img.W, img.H) : null;
+  if (bar0 && bar0.box) {   // the bar and its label box are overlays, not tissue
+    const b = bar0.box;
+    A.ann.exclusions.push([{ x: b.x, y: b.y }, { x: b.x + b.w, y: b.y }, { x: b.x + b.w, y: b.y + b.h }, { x: b.x, y: b.y + b.h }]);
+  }
+  if (opts.keepCal && prevCal.umPerPx && !img.umPerPxMeta && !bar0) setCalibration(prevCal.umPerPx, prevCal.source, null, false);
+  else if (img.umPerPxMeta) setCalibration(img.umPerPxMeta, img.metaSource, null, false);
   else {
-    const bar = detectScaleBar(A.displayRGBA.data, img.W, img.H);
-    if (bar && img.bitDepth === 8) setCalibration(A.cal.lengthUm / bar.lengthPx, `scale bar (${bar.lengthPx} px = ${A.cal.lengthUm} µm)`, bar, false);
+    const bar = bar0;
+    if (bar) setCalibration(A.cal.lengthUm / bar.lengthPx, barSource(bar), bar, false);
     else if (prevCal.umPerPx && /typed|two-point|carried/.test(prevCal.source || "")) {
       setCalibration(prevCal.umPerPx, "carried over from previous image", null, false);
       banner("cal-carry", `Calibration <b>${prevCal.umPerPx.toFixed(4)} µm/px</b> carried over from the previous image — check it matches this image's magnification.`, "info");
@@ -209,13 +260,23 @@ async function setImage(img, file, opts = {}) {
 
   // info
   const info = $("#image-info"); info.hidden = false;
+  $("#orient-row").hidden = false;
   info.innerHTML = `<b>${esc(img.name)}</b><span>${img.W} × ${img.H} px · ${img.bitDepth}-bit · ${img.channels.length} channel${img.channels.length > 1 ? "s" : ""}${img.sha256 ? ` · SHA-256 ${img.sha256.slice(0, 10)}…` : ""}</span>` +
+    (A.orientOps.length ? `<span>Orientation: ${A.orientOps.map(o => OP_LABEL[o]).join(", then ")}</span>` : "") +
+    (A.ann.exclusions.length ? `<span>Scale-bar box excluded automatically (grey on the image).</span>` : "") +
     img.notes.map(n => `<span class="note">⚠ ${esc(n)}</span>`).join("");
   $("#st-image").textContent = `${img.W}×${img.H} · ${img.bitDepth}-bit`;
   stepState("image", "done");
   if (img.notes.length) banner("notes", img.notes.map(esc).join("<br>"), "info"); else clearBanner("notes");
 
   if (!opts.session && A.pendingSession) { opts.session = A.pendingSession; A.pendingSession = null; }
+  // Surface lines, fitted polygons and background regions belong to one image: a new image starts
+  // with automatic surface and background (unless a session restores them, or only the orientation changed).
+  if (!opts.session) {
+    if (S.surface.mode !== "auto") S.surface.mode = "auto";
+    if (S.bg.mode === "region") S.bg.mode = "auto";
+    saveSettings(S); syncControls(document, S);
+  }
   if (opts.session) applySession(opts.session, true);
   else if (opts.autoRoi !== false) await autoRoi(true);
   pushHistory();
@@ -234,6 +295,16 @@ function rebuildDisplay() {
 }
 
 // ------------------------------------------------------------------ calibration
+/** Raw 8-bit RGBA (independent of the display brightness) for overlay detection. */
+export function rawRGBA(img) {
+  const n = img.W * img.H, out = new Uint8ClampedArray(n * 4), c = img.channels;
+  const r = c[0], g = c[1] || c[0], b = c[2] || c[0];
+  for (let i = 0; i < n; i++) { out[4 * i] = r[i]; out[4 * i + 1] = g[i]; out[4 * i + 2] = b[i]; out[4 * i + 3] = 255; }
+  return out;
+}
+function barSource(bar) {
+  return bar.ticks ? `ruler scale bar (${bar.ticks} ticks, ${bar.lengthPx.toFixed(1)} px between end ticks = ${A.cal.lengthUm} µm)` : `scale bar (${bar.lengthPx} px = ${A.cal.lengthUm} µm)`;
+}
 function setCalibration(umPerPx, source, bar = null, rerun = true) {
   A.cal.umPerPx = umPerPx && umPerPx > 0 ? umPerPx : null;
   A.cal.source = A.cal.umPerPx ? source : null; A.cal.bar = bar;
@@ -250,14 +321,14 @@ $("#cal-umpx").addEventListener("change", (e) => { const v = parseFloat(e.target
 $("#cal-length").addEventListener("change", (e) => {
   const v = parseFloat(e.target.value); if (!(v > 0)) return;
   A.cal.lengthUm = v;
-  if (A.cal.bar) setCalibration(v / A.cal.bar.lengthPx, A.cal.bar.kind === "manual" ? "two-point measurement" : `scale bar (${A.cal.bar.lengthPx} px = ${v} µm)`, A.cal.bar);
+  if (A.cal.bar) setCalibration(v / A.cal.bar.lengthPx, A.cal.bar.kind === "manual" ? "two-point measurement" : barSource(A.cal.bar), A.cal.bar);
 });
 $("#btn-cal-auto").onclick = () => {
   if (!A.img) return toast("Open an image first");
-  const bar = detectScaleBar(A.displayRGBA.data, A.img.W, A.img.H);
+  const bar = A.img.bitDepth === 8 ? detectScaleBar(rawRGBA(A.img), A.img.W, A.img.H) : null;
   if (!bar) return toast("No white scale bar found — measure two points or type the pixel size");
-  setCalibration(A.cal.lengthUm / bar.lengthPx, `scale bar (${bar.lengthPx} px = ${A.cal.lengthUm} µm)`, bar);
-  toast(`Scale bar: ${bar.lengthPx} px`);
+  setCalibration(A.cal.lengthUm / bar.lengthPx, barSource(bar), bar);
+  toast(`Scale bar: ${(+bar.lengthPx).toFixed(1)} px`);
 };
 
 // ------------------------------------------------------------------ tools & ROI
@@ -271,7 +342,7 @@ $("#btn-auto-roi").onclick = () => autoRoi(false);
 async function autoRoi(silent) {
   if (!A.img) return toast("Open an image first");
   const b = A.cal.bar;
-  const exclude = b && b.kind === "bottom" ? { x: 0, y: b.row - 40, w: A.img.W, h: A.img.H } : b && b.kind === "right" ? { x: b.col - 40, y: 0, w: A.img.W, h: A.img.H } : null;
+  const exclude = b && b.box ? b.box : null;
   try {
     const m = await call({ type: "autoRoi", channel: "sum", exclude });
     if (!m.box) { if (!silent) toast("Could not find tissue — draw the ROI by hand"); return; }
@@ -280,6 +351,45 @@ async function autoRoi(silent) {
     updateRoiStatus(); viewer.requestRender();
     if (!silent) toast("ROI set to the detected tissue — trim it if needed");
   } catch (e) { if (!silent) toast(e.message); }
+}
+// ---- Fit ROI to surface: polygon whose top edge is the detected surface --------------------
+function simplify(pts, tol) {              // Douglas–Peucker
+  if (pts.length < 3) return pts;
+  const keep = new Uint8Array(pts.length); keep[0] = keep[pts.length - 1] = 1;
+  const stack = [[0, pts.length - 1]];
+  while (stack.length) {
+    const [a, b] = stack.pop(); let dmax = 0, idx = -1;
+    const A = pts[a], B = pts[b], dx = B.x - A.x, dy = B.y - A.y, L = Math.hypot(dx, dy) || 1;
+    for (let i = a + 1; i < b; i++) { const d = Math.abs(dy * (pts[i].x - A.x) - dx * (pts[i].y - A.y)) / L; if (d > dmax) { dmax = d; idx = i; } }
+    if (dmax > tol) { keep[idx] = 1; stack.push([a, idx], [idx, b]); }
+  }
+  return pts.filter((_, i) => keep[i]);
+}
+$("#btn-fit-surface").onclick = () => fitRoiToSurface();
+function fitRoiToSurface() {
+  const r = A.result, roi = A.ann.roi;
+  if (!r || !roi) return toast("Draw a ROI first");
+  if (S.surface.mode !== "auto" && !(S.surface.mode === "manual" && A.ann.surfaceLine)) return toast("Set the surface to Auto-detect (or draw it) first");
+  const { x0, w } = r.box;
+  const top = [];
+  for (let c = 0; c < w; c++) { const y = r.surfaceY[c]; if (!Number.isNaN(y)) top.push({ x: x0 + c + 0.5, y }); }
+  if (top.length < 10) return toast("No surface found in this ROI");
+  const pts = simplify(top, 1.0);
+  pts[0] = { x: Math.max(0, top[0].x - 0.5), y: pts[0].y };
+  pts[pts.length - 1] = { x: Math.min(A.img.W, top[top.length - 1].x + 0.5), y: pts[pts.length - 1].y };
+  const bottom = roi.type === "rect" ? roi.y + roi.h : Math.max(...roi.points.map(p => p.y));
+  const xl = pts[0].x, xr = pts[pts.length - 1].x;
+  // keep the slide strip above the surface as the background region
+  const ymin = Math.min(...top.map(p => p.y)), roiTop = roi.type === "rect" ? roi.y : Math.min(...roi.points.map(p => p.y));
+  if (S.bg.mode === "auto" && ymin - 3 - roiTop >= 5) {
+    A.ann.bgRegion = { x: xl, y: roiTop, w: xr - xl, h: ymin - 3 - roiTop };
+    S.bg.mode = "region";
+  }
+  A.ann.roi = { type: "poly", points: [...pts, { x: xr, y: bottom }, { x: xl, y: bottom }] };
+  S.surface.mode = "flat";                  // depth is measured from the polygon's top edge
+  saveSettings(S); syncControls(document, S); updateDependentUI();
+  pushHistory(); updateRoiStatus(); runAnalysis(); viewer.requestRender();
+  toast(`ROI fitted to the surface (${pts.length} points) — drag the top points to adjust`);
 }
 $("#btn-clear-roi").onclick = () => { A.ann.roi = null; pushHistory(); clearResult(); updateRoiStatus(); };
 $("#btn-clear-excl").onclick = () => { A.ann.exclusions = []; pushHistory(); scheduleAnalysis(0); viewer.requestRender(); };
@@ -370,6 +480,13 @@ function onResult(r) {
   if (S.surface.autoThreshold && r.surfaceThreshold != null) { const el = $("#rng-surface-thr"); el.value = r.surfaceThreshold; S.surface.threshold = Math.round(r.surfaceThreshold); showOutputs(document, S, "surface.threshold"); }
   if (S.mask.autoThreshold && r.maskThreshold != null) { $("#rng-mask-thr").value = r.maskThreshold; S.mask.threshold = Math.round(r.maskThreshold); showOutputs(document, S, "mask.threshold"); }
   if (r.warnings.length) banner("analysis", r.warnings.map(esc).join("<br>"), "warn"); else clearBanner("analysis");
+  const dr = A.metrics.deepRise;
+  if (dr && !A.ann.deepLine) {
+    const end = Math.floor(dr.onsetDepth / 10) * 10, f = (v) => fmtDepth(v, r.calibrated);
+    banner("deeprise", `<b>The signal jumps up again at about ${f(dr.onsetDepth)}</b> (to ${fmtNum(dr.value)} at ${f(dr.depth)}). ` +
+      `A sharp deep rise is usually subchondral bone or calcified cartilage. Decay fits stop at ${f(dr.onsetDepth)}; set End there to leave it out of everything.`, "warn",
+      [{ label: `Set End to ${f(end)}`, fn: () => setWindow(S.window.startUm, end, true) }, { label: "Draw bone boundary", fn: () => viewer.setTool("deep") }]);
+  } else clearBanner("deeprise");
   const u = r.calibrated ? "µm" : "px";
   $("#plot-meta").textContent = `${r.profileUm.x.length} bins of ${fmtNum(r.binUm)} ${u} · ${(r.nIncluded / 1e3).toFixed(0)} k px`;
   viewer.requestRender();
@@ -421,16 +538,16 @@ function renderMetrics() {
     ["Analysed depth", `${fmtDepth(r.window.startUm, cal)} – ${fmtDepth(Math.min(r.window.endUm ?? Infinity, m.maxDepth + r.binUm / 2), cal)}`],
     ["Background", bg ? `${fmtNum(bg.mean)}${bg.sd != null ? ` ± ${fmtNum(bg.sd)}` : ""}` : "none", bg ? bg.source : ""],
     ["Surface I₀ (bg-sub)", fmtNum(m.I0), `mean of the first ${S.metrics.surfaceUm} ${u}`],
-    ["Peak (bg-sub)", `${fmtNum(m.peak)} @ ${d(m.peakDepth)}`],
+    ["Near-surface peak (bg-sub)", `${fmtNum(m.peak)} @ ${d(m.peakDepth)}`, `highest value in the first ${fmtNum(m.peakSearchUm)} ${u}`],
     ["Mean in window", fmtNum(m.meanIntensity)],
     ["Area under profile", `${fmtNum(m.auc)} ${u}·a.u.`],
     ["Saturated pixels", `${(100 * r.saturation.fraction).toFixed(2)} %`],
     ["sub", "Penetration"],
-    ["Half-max depth", d(m.halfMaxDepth), "first depth below 50 % of peak"],
-    ["1/e depth", d(m.eDepth), "first depth below 37 % of peak"],
+    ["Half-max depth", m.halfMaxDepth != null ? d(m.halfMaxDepth) : "not reached", "first depth below 50 % of the near-surface peak"],
+    ["1/e depth", m.eDepth != null ? d(m.eDepth) : "not reached", "first depth below 37 % of the near-surface peak"],
     ["Detection-limit depth", m.lodDepth != null ? d(m.lodDepth) : bg?.sd ? "> window" : "needs background", "signal falls below background + 3 SD"],
-    ["Exp. decay length λ", m.expLambda ? `${fmtNum(m.expLambda)} ${u} (R² ${m.expR2.toFixed(3)})` : "—", "fit of ln(I) from the peak down"],
-    ["erfc length L = 2√(Dt)", m.erfcL ? `${fmtNum(m.erfcL)} ${u} (R² ${m.erfcR2?.toFixed(3)})` : "—", "fit of C₀·erfc(x/L)"],
+    ["Exp. decay length λ", m.expLambda ? `${fmtNum(m.expLambda)} ${u} (R² ${m.expR2.toFixed(3)})` : m.expNoDecay ? "no clear decay" : "—", "fit of A·exp(−x/λ) + C from the near-surface peak down"],
+    ["erfc length L = 2√(Dt)", m.erfcL ? `${fmtNum(m.erfcL)} ${u} (R² ${m.erfcR2?.toFixed(3)})` : "no clear decay", "fit of C₀·erfc(x/L) + C"],
     ["D_eff", m.Deff ? `${fmtNum(cal ? m.Deff : NaN)} µm²/s` : S.metrics.timeH ? "—" : "enter incubation time", "from L and the incubation time"],
   ];
   if (m.zones) { rows.push(["sub", "Zones (% of thickness, bg-sub mean)"]); for (const z of m.zones) rows.push([`${z.from}–${z.to} %`, fmtNum(z.mean)]); }
@@ -482,6 +599,7 @@ function settingsRows() {
   const img = A.img, p = buildParams(S, A.ann, A.cal.umPerPx);
   return [["key", "value"], ["app", `Cartilage IF Depth-Profile Analyzer v${APP_VERSION}`], ["generated_at", new Date().toISOString()],
     ["file", img.name], ["sha256", img.sha256 || ""], ["image_px", `${img.W} x ${img.H}`], ["bit_depth", img.bitDepth],
+    ["orientation", (A.orientOps || []).join(" > ") || "as stored"],
     ["signal_channel", `${S.signalChannel + 1}: ${img.channelNames[S.signalChannel]}`],
     ["um_per_px", A.cal.umPerPx ?? "not calibrated"], ["calibration_source", A.cal.source || ""],
     ["roi", JSON.stringify(A.ann.roi)], ["exclusions", JSON.stringify(A.ann.exclusions)],
@@ -539,12 +657,16 @@ $$("[data-export3d]").forEach(b => b.addEventListener("click", () => {
 function sessionObject() {
   return { app: "cartilage-if-analyzer", version: APP_VERSION, savedAt: new Date().toISOString(),
     image: A.img ? { name: A.img.name, sha256: A.img.sha256, W: A.img.W, H: A.img.H } : null,
+    orientation: A.orientOps || [],
     calibration: { umPerPx: A.cal.umPerPx, source: A.cal.source, lengthUm: A.cal.lengthUm, bar: A.cal.bar },
     annotations: clone(A.ann), settings: clone(S) };
 }
 export function currentSession() { return sessionObject(); }
 function saveSession() { download(new Blob([JSON.stringify(sessionObject(), null, 2)], { type: "application/json" }), `${stem()}_session.json`); }
 function applySession(ses, fromLoad = false) {
+  if (!fromLoad && A.rawImg && JSON.stringify(ses.orientation || []) !== JSON.stringify(A.orientOps || [])) {
+    return setImage(A.rawImg, A.file, { session: ses, batchId: A.batchCurrentId });
+  }
   if (ses.settings) { mergeInto(S, ses.settings); saveSettings(S); }
   if (ses.calibration) { A.cal.lengthUm = ses.calibration.lengthUm || 500; $("#cal-length").value = A.cal.lengthUm; setCalibration(ses.calibration.umPerPx, ses.calibration.source || "session", ses.calibration.bar, false); }
   if (ses.annotations) A.ann = { ...emptyAnn(), ...clone(ses.annotations) };
@@ -619,10 +741,12 @@ window.addEventListener("keyup", (e) => { if (e.key === " ") { viewer.space = fa
 
 // ------------------------------------------------------------------ banners, toast, helpers
 const banners = new Map();
-export function banner(key, html, type = "warn") {
+export function banner(key, html, type = "warn", actions = []) {
   let el = banners.get(key);
-  if (!el) { el = document.createElement("div"); el.innerHTML = `<div class="msg"></div><button class="x" aria-label="Dismiss">✕</button>`; el.querySelector(".x").onclick = () => clearBanner(key); $("#banners").appendChild(el); banners.set(key, el); }
+  if (!el) { el = document.createElement("div"); el.innerHTML = `<div class="msg"></div><div class="acts"></div><button class="x" aria-label="Dismiss">✕</button>`; el.querySelector(".x").onclick = () => clearBanner(key); $("#banners").appendChild(el); banners.set(key, el); }
   el.className = `banner ${type}`; el.querySelector(".msg").innerHTML = html;
+  const acts = el.querySelector(".acts"); acts.innerHTML = "";
+  for (const a of actions) { const b = document.createElement("button"); b.className = "btn small"; b.textContent = a.label; b.onclick = a.fn; acts.appendChild(b); }
 }
 export function clearBanner(key) { const el = banners.get(key); if (el) { el.remove(); banners.delete(key); } }
 export function toast(msg, ms = 2600) { const t = $("#toast"); t.textContent = msg; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, ms); }
@@ -632,7 +756,7 @@ function stepState(step, st) { const el = document.querySelector(`.step[data-ste
 
 // ------------------------------------------------------------------ batch
 const batch = initBatch({
-  S, A, toast, banner, clearBanner, esc, fmtNum, buildParams, metricOpts, metricsRows, currentSession,
+  S, A, toast, banner, clearBanner, esc, fmtNum, buildParams, metricOpts, metricsRows, currentSession, rawRGBA,
   openEntry: async (entry) => {
     setTab("profile");
     if (!entry.file) return toast("The image file for this sample is not loaded — add it again to re-open it");

@@ -126,3 +126,25 @@ export function erfc(x) {
   const y = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
   return y * Math.exp(-x * x);
 }
+
+/**
+ * Slide-relative tissue threshold. The slide is estimated from the darkest 3 % of values (median and
+ * robust SD); tissue autofluorescence sits above it, so the cut is slide + max(5·SD, 25 % of the way
+ * to the median, 3). Unlike Otsu this does not jump to the brightest structure (e.g. bone) when the
+ * surface signal is dim.
+ */
+export function slideThreshold(vals, sel = null) {
+  const v = [];
+  const step = Math.max(1, Math.floor(vals.length / 400000));
+  for (let i = 0; i < vals.length; i += step) if (!sel || sel[i]) v.push(vals[i]);
+  if (!v.length) return { t: 0, slide: 0, sd: 0, med: 0 };
+  v.sort((a, b) => a - b);
+  const n = Math.max(Math.min(50, v.length), Math.floor(v.length * 0.03));
+  const low = v.slice(0, n), slide = low[low.length >> 1];
+  const dev = low.map(x => Math.abs(x - slide)).sort((a, b) => a - b);
+  const sd = 1.4826 * dev[dev.length >> 1];
+  const med = v[v.length >> 1];
+  const range = (v[v.length - 1] - v[0]) || 1;
+  const t = slide + Math.max(5 * sd, 0.25 * (med - slide), 0.012 * range);
+  return { t, slide, sd, med };
+}

@@ -202,3 +202,7 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line-2); border-bottom-wid
 .tool-indicator small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 860px) { .viewer-pane { position: static; height: 70vh; } .sidebar { position: static; max-height: none; } }
 .banner .msg { flex: 1; }
+.banner .acts { display: flex; gap: 6px; flex-wrap: wrap; }
+.banner .acts:empty { display: none; }
+.orient { gap: 4px; }
+.orient .hint { flex-basis: 100%; }
