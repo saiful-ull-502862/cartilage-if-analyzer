@@ -2,9 +2,9 @@
 import { decodeFile } from "./decode.js";
 import { detectScaleBar } from "./core/calibration.js";
 import { computeMetrics, normalizeProfile, Y_MODES } from "./core/metrics.js";
-import { drawCompare, GROUP_COLORS, downloadPlot, xAxisLabel } from "./plots.js";
+import { drawCompare, drawSampleCompare, watchEdits, GROUP_COLORS, SAMPLE_COLORS, SAMPLE_DASHES, downloadPlot, xAxisLabel } from "./plots.js";
 import { makeXlsx, makeCsv, download } from "./xlsx.js";
-import { APP_VERSION, clone } from "./settings.js";
+import { APP_VERSION, clone, saveSettings, syncControls } from "./settings.js";
 
 export function initBatch(ctx) {
   const { S, A, toast, banner, esc, fmtNum } = ctx;
@@ -32,7 +32,7 @@ export function initBatch(ctx) {
       result: slim(cur.result), metrics: cur.metrics, source: "manual" };
     const existing = entries.find(e => e.id === A.batchCurrentId);
     if (existing) { Object.assign(existing, data, { group: group || existing.group }); toast(`Updated “${data.name}” in the batch`); }
-    else { const e = { id: nextId++, ...data }; entries.push(e); A.batchCurrentId = e.id; toast(`Added “${data.name}” to the batch (${entries.length})`); }
+    else { const e = { id: nextId++, color: nextColor(), ...data }; entries.push(e); A.batchCurrentId = e.id; toast(`Added “${data.name}” to the batch (${entries.length})`); }
     $("#btn-add-batch").textContent = "↻ Update batch entry";
     changed();
   }
@@ -77,7 +77,7 @@ export function initBatch(ctx) {
         if (settings.signalChannel >= img.channels.length) settings.signalChannel = 0;
         const res = (await w2call({ type: "analyze", params: ctx.buildParams(settings, ann, um) })).result;
         const metrics = computeMetrics(res.profileUm, res.profileNorm, ctx.metricOpts(settings, res));
-        entries.push({ id: nextId++, name: img.name, sha256: img.sha256, group, file: f, source: "auto",
+        entries.push({ id: nextId++, color: nextColor(), name: img.name, sha256: img.sha256, group, file: f, source: "auto",
           session: { app: "cartilage-if-analyzer", version: APP_VERSION, image: { name: img.name, sha256: img.sha256, W: img.W, H: img.H },
             calibration: { umPerPx: um, source: src, lengthUm: A.cal.lengthUm, bar }, annotations: ann, settings },
           result: slim(res), metrics });
@@ -96,13 +96,26 @@ export function initBatch(ctx) {
     render();
   }
 
+  // each sample keeps its own colour (editable in the table); new samples take the next unused one
+  function nextColor() {
+    const used = new Set(entries.map(e => (e.color || "").toLowerCase()));
+    return SAMPLE_COLORS.find(c => !used.has(c.toLowerCase())) || SAMPLE_COLORS[entries.length % SAMPLE_COLORS.length];
+  }
+  const dashOf = (e) => SAMPLE_DASHES[Math.floor(entries.indexOf(e) / SAMPLE_COLORS.length) % SAMPLE_DASHES.length];
+  function colorMode() {
+    const m = S.cmp.colorBy || "auto";
+    if (m !== "auto") return m;
+    const counts = new Map(); for (const e of entries) counts.set(groupOf(e), (counts.get(groupOf(e)) || 0) + 1);
+    const allUngrouped = entries.every(e => !e.group);
+    return allUngrouped || [...counts.values()].every(n => n <= 1) ? "sample" : "group";
+  }
   function groupColors() {
     const gs = [...new Set(entries.map(groupOf))];
     return new Map(gs.map((g, i) => [g, GROUP_COLORS[i % GROUP_COLORS.length]]));
   }
 
   function render() {
-    const t = $("#batch-table"), colors = groupColors();
+    const t = $("#batch-table"), colors = groupColors(), bySample = colorMode() === "sample";
     $("#batch-meta").textContent = entries.length ? `${entries.length} sample(s) · ${colors.size} group(s)` : "";
     if (!entries.length) { t.innerHTML = `<tr><td class="hint" style="padding:16px">No samples yet.</td></tr>`; drawCompareNow(); return; }
     const d = (v, e) => v == null || !Number.isFinite(v) ? "—" : `${fmtNum(v)}`;
@@ -111,7 +124,8 @@ export function initBatch(ctx) {
         const r = e.result, m = e.metrics, u = r.calibrated ? "µm" : "px";
         const warn = r.warnings && r.warnings.length ? ` <span title="${esc(r.warnings.join("\n"))}">⚠</span>` : "";
         return `<tr data-id="${e.id}" class="${e.id === A.batchCurrentId ? "current" : ""}">
-          <td><span class="swatch" style="background:${colors.get(groupOf(e))}"></span></td>
+          <td>${bySample ? `<input type="color" class="color-pick" data-color value="${e.color}" title="Colour of this sample in the comparison plot">`
+            : `<span class="swatch" style="background:${colors.get(groupOf(e))}" title="Coloured by group. Choose 'Colour by: Sample' to give each sample its own colour."></span>`}</td>
           <td title="${esc(e.name)}">${esc(e.name.length > 34 ? e.name.slice(0, 32) + "…" : e.name)}${warn}${e.source === "auto" ? ' <small class="hint">auto</small>' : ""}</td>
           <td><input value="${esc(e.group)}" data-group placeholder="Ungrouped" list="group-list" /></td>
           <td class="num">${r.umPerPx && r.calibrated ? r.umPerPx.toFixed(4) : "—"}</td>
@@ -123,6 +137,8 @@ export function initBatch(ctx) {
     t.querySelectorAll("tr[data-id]").forEach(tr => {
       const e = entries.find(x => x.id === +tr.dataset.id);
       tr.querySelector("[data-group]").addEventListener("change", (ev) => { e.group = ev.target.value.trim(); changed(); });
+      const cp = tr.querySelector("[data-color]");
+      if (cp) cp.addEventListener("input", (ev) => { e.color = ev.target.value; drawCompareNow(); });
       tr.querySelector("[data-open]").addEventListener("click", () => ctx.openEntry(e));
       tr.querySelector("[data-remove]").addEventListener("click", () => { entries = entries.filter(x => x !== e); if (A.batchCurrentId === e.id) A.batchCurrentId = null; changed(); });
     });
@@ -175,8 +191,20 @@ export function initBatch(ctx) {
     const anyCal = entries.some(e => e.result.calibrated), allCal = entries.every(e => e.result.calibrated);
     if (P.xMode === "um" && anyCal && !allCal) banner("cmp-cal", "Some batch samples are not calibrated — their depths are in px and cannot be mixed with µm. Use % of thickness or calibrate them.", "warn");
     const xLabel = xAxisLabel(P.xMode, allCal), yLabel = Y_MODES[P.yMode].axis;
-    drawCompare($("#plot-cmp"), lastCompare ? lastCompare.series : [], P, xLabel, yLabel);
-    $("#cmp-meta").textContent = lastCompare ? `${lastCompare.series.map(s => `${s.group}: n = ${s.samples.length}`).join(" · ")}` : "";
+    if (colorMode() === "sample") {
+      const list = (lastCompare ? lastCompare.curves : []).map(c => ({ key: "sample:" + c.e.id, label: c.e.label, name: c.e.name.replace(/\.[^.]+$/, ""), group: c.e.group, color: c.e.color || nextColor(), dash: dashOf(c.e), x: c.x, y: c.y }));
+      drawSampleCompare($("#plot-cmp"), list, P, xLabel, yLabel);
+      $("#cmp-meta").textContent = lastCompare ? `${list.length} sample(s), each in its own colour` : "";
+    } else {
+      drawCompare($("#plot-cmp"), lastCompare ? lastCompare.series : [], P, xLabel, yLabel);
+      $("#cmp-meta").textContent = lastCompare ? `${lastCompare.series.map(s => `${s.group}: n = ${s.samples.length}`).join(" · ")}` : "";
+    }
+    watchEdits($("#plot-cmp"), S.cmp, () => { saveSettings(S); syncControls(document, S); }, (key, name) => {
+      if (key.startsWith("sample:")) { const e = entries.find(x => x.id === +key.slice(7)); if (e) e.label = name; }
+      else if (key.startsWith("group:")) { S.cmp.groupLabels = { ...(S.cmp.groupLabels || {}), [key.slice(6)]: name }; saveSettings(S); }
+    });
+    $("#cmp-band").closest("label").hidden = colorMode() === "sample";
+    $("#cmp-show-samples").hidden = colorMode() === "sample";
   }
 
   // ---- exports ----
@@ -215,6 +243,18 @@ export function initBatch(ctx) {
       { name: "about", rows: [["key", "value"], ["app", `Cartilage IF Depth-Profile Analyzer v${APP_VERSION}`], ["generated_at", new Date().toISOString()],
         ["x_mode", S.cmp.xMode], ["y_mode", S.cmp.yMode], ["note", "n = samples. Each sample's profile is averaged over its pixels first; group SD/SEM are across samples."]] }]), "batch_comparison.xlsx");
   };
+  $("#btn-cmp-graph").onclick = () => {
+    if (!entries.length) return toast("Batch is empty");
+    ctx.exportGraph($("#plot-cmp"), "batch_comparison_graph.xlsx", [["samples", entries.length], ["colour by", colorMode()], ["x axis", S.cmp.xMode === "pct" ? "% of thickness" : "depth"], ["y axis", Y_MODES[S.cmp.yMode].label],
+      ...(colorMode() === "group" ? [["band", S.cmp.band === "sem" ? "± SEM across samples" : S.cmp.band === "sd" ? "± SD across samples" : "none"]] : []),
+      ...entries.map(e => [`sample: ${e.label || e.name}`, `group: ${e.group || "Ungrouped"} · colour ${e.color}`])],
+      { xMin: S.cmp.xMin ?? (S.cmp.xMax != null ? 0 : null), xMax: S.cmp.xMax, yMin: S.cmp.yMin, yMax: S.cmp.yMax });
+  };
+  $("#btn-cmp-reset-edits").onclick = () => {
+    Object.assign(S.cmp, { title: "", xLabel: "", yLabel: "", legend: "", legendXY: null, xMin: null, xMax: null, yMin: null, yMax: null, groupLabels: {} });
+    for (const e of entries) delete e.label;
+    saveSettings(S); syncControls(document, S); drawCompareNow();
+  };
   $("#btn-cmp-png").onclick = () => downloadPlot($("#plot-cmp"), "png", "batch_comparison", S.export);
   $("#btn-cmp-svg").onclick = () => downloadPlot($("#plot-cmp"), "svg", "batch_comparison", S.export);
 
@@ -233,7 +273,7 @@ export function initBatch(ctx) {
     try {
       const d = JSON.parse(await f.text());
       if (d.kind !== "batch") throw new Error("Not a batch file");
-      for (const x of d.entries) entries.push({ ...x, id: nextId++, file: null });
+      for (const x of d.entries) entries.push({ ...x, id: nextId++, file: null, color: x.color || nextColor() });
       changed(); toast(`Loaded ${d.entries.length} sample(s). Re-add the image files to open them.`);
     } catch (err) { banner("batch", `<b>Could not load batch:</b> ${esc(err.message)}`, "error"); }
   };

@@ -1,6 +1,6 @@
 // Settings model: defaults, persistence, and two-way binding to [data-s] controls.
 
-export const APP_VERSION = "2.1.0";
+export const APP_VERSION = "2.2.0";
 
 export const DEFAULTS = {
   signalChannel: 0, displayGain: 1,
@@ -16,12 +16,15 @@ export const DEFAULTS = {
     showMean: true, showSmooth: true, showSD: true, showMarkers: false, smooth: 2,
     title: "Signal intensity vs depth from the articular surface", xLabel: "", yLabel: "",
     font: "Arial", fontSize: 12, color: "#dc2626", legend: "top-right", grid: true,
+    lineWidth: 2.6, names: {}, legendXY: null,
   },
   metrics: { surfaceUm: 10, zones: "20, 60", timeH: null },
   export: { wMm: 160, hMm: 100, dpi: 300 },
   p3: { type: "surface", cmap: "Inferno", zMode: "bgsub", latBin: 4, depBin: null, sigma: 1, zAspect: 0.6, cbar: true, invert: true },
   batch: { roiMode: "auto", calMode: "image" },
-  cmp: { xMode: "pct", yMode: "surface", band: "sd", showSamples: true, xMax: null },
+  cmp: { xMode: "pct", yMode: "surface", band: "sd", showSamples: true, xMax: null, colorBy: "auto",
+    title: "", xLabel: "", yLabel: "", font: "Arial", fontSize: 12, lineWidth: 2.4, legend: "", legendXY: null, grid: true,
+    xMin: null, yMin: null, yMax: null, groupLabels: {} },
 };
 
 const KEY = "cartilage-if-analyzer.settings.v2";
@@ -31,7 +34,8 @@ function deepMerge(base, over) {
   if (!over || typeof over !== "object") return base;
   for (const k of Object.keys(base)) {
     if (!(k in over)) continue;
-    if (base[k] && typeof base[k] === "object" && !Array.isArray(base[k])) deepMerge(base[k], over[k]);
+    // maps with free keys (series names, group labels) are taken over whole
+    if (base[k] && typeof base[k] === "object" && !Array.isArray(base[k]) && Object.keys(base[k]).length) deepMerge(base[k], over[k]);
     else base[k] = over[k];
   }
   return base;

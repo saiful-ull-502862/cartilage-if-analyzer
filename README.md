@@ -30,6 +30,12 @@ The page must be served over http(s), not opened as `file://`, because the analy
 | Workflow | Two separate pages | One app with Profile, 3D and Batch & compare tabs, zoom/pan, polygon ROI, exclusion areas, undo/redo, saved sessions |
 | Batch | Not available | Many images, groups, mean ± SD/SEM across samples, tidy Excel/CSV output |
 
+## What's new in v2.2
+
+- **Graph data → Excel** for the depth-profile and comparison graphs. The download holds exactly what is plotted, with names, normalisation, smoothing and axis limits as on screen. Its first sheet is a **native Excel chart** in the same colours and line styles, ready to edit; the x/y values are on the next sheet.
+- **Edit graphs directly:** click a title, axis title or legend entry to rename it, drag the legend, and drag across the graph to zoom (the axis-range boxes follow; double-click resets). Edits are kept and appear in the PNG, SVG and Excel exports. The comparison graph also gets a Figure style panel (title, labels, font, font size, line width, legend position, grid, axis ranges), and both graphs have **Reset graph edits**.
+- **Batch comparison colours each sample separately.** *Colour by: Sample* gives every sample its own colour-blind-safe colour (after 12 samples the line style changes as well), and the swatch in each row is a colour picker. *Colour by: Group* draws group mean ± SD/SEM. *Auto* colours by sample when no groups are set or each group has one sample, and by group otherwise. The colours are saved with the batch.
+
 ## What's new in v2.1 (tested on real lab images)
 
 - **Fit ROI to surface:** the rectangle becomes a polygon whose top edge follows the articular surface. You can drag its points, depth is measured from that edge, and the slide strip above becomes the background region.

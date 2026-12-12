@@ -4,16 +4,19 @@ import { smoothNaN } from "./core/util.js";
 
 const Plotly = () => self.Plotly;
 const CONFIG = { responsive: true, displaylogo: false, modeBarButtonsToRemove: ["select2d", "lasso2d"] };
+// 2D graphs: click a title, axis title or legend entry to edit it; drag the legend to move it.
+const EDIT_CONFIG = { ...CONFIG, edits: { titleText: true, axisTitleText: true, legendText: true, legendPosition: true } };
 
 export function hexA(hex, a) {
   const h = hex.replace("#", ""); const n = parseInt(h.length === 3 ? h.split("").map(c => c + c).join("") : h, 16);
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
 }
 
-export function legendLayout(pos, fs) {
+export function legendLayout(pos, fs, custom = null) {
   const base = { bgcolor: "rgba(255,255,255,0.85)", bordercolor: "#e2e8f0", borderwidth: 1, font: { size: Math.max(8, fs - 1) } };
   const m = { l: 70, r: 24, t: 48, b: 58 };
   switch (pos) {
+    case "custom": return { showlegend: true, legend: { ...base, x: custom?.x ?? 0.99, y: custom?.y ?? 0.99, xanchor: custom?.xanchor ?? "auto", yanchor: custom?.yanchor ?? "auto" }, margin: { ...m, r: (custom?.x ?? 0) > 1 ? 180 : m.r } };
     case "hidden": return { showlegend: false, margin: m };
     case "top-left": return { showlegend: true, legend: { ...base, x: 0.01, y: 0.99, xanchor: "left", yanchor: "top" }, margin: m };
     case "bottom-right": return { showlegend: true, legend: { ...base, x: 0.99, y: 0.02, xanchor: "right", yanchor: "bottom" }, margin: m };
@@ -54,16 +57,17 @@ export function drawProfile(el, result, metrics, P) {
   const color = P.color, fs = P.fontSize;
   const unit = P.xMode === "um" ? (result.calibrated ? "µm" : "px") : P.xMode === "pct" ? "%" : "";
   const hx = `%{x:.${P.xMode === "frac" ? 3 : 1}f} ${unit}`;
-  const traces = [];
+  const traces = [], names = P.names || {};
   if (P.showSD) {
     const base = P.showSmooth ? sm : np.y;
     const lo = base.map((v, i) => v - np.sd[i]), hi = base.map((v, i) => v + np.sd[i]);
-    traces.push({ x: xs, y: clean(lo), mode: "lines", line: { width: 0 }, hoverinfo: "skip", showlegend: false });
-    traces.push({ x: xs, y: clean(hi), mode: "lines", line: { width: 0 }, fill: "tonexty", fillcolor: hexA(color, 0.14), name: "± SD (pixels)", hoverinfo: "skip" });
+    traces.push({ x: xs, y: clean(lo), mode: "lines", line: { width: 0 }, name: "SD band, lower edge", hoverinfo: "skip", showlegend: false });
+    traces.push({ x: xs, y: clean(hi), mode: "lines", line: { width: 0 }, fill: "tonexty", fillcolor: hexA(color, 0.14), name: names.sd || "± SD (pixels)", meta: "sd", hoverinfo: "skip" });
   }
-  if (P.showMean) traces.push({ x: xs, y: clean(np.y), mode: "lines", name: "Mean", line: { color: hexA(color, P.showSmooth ? 0.45 : 1), width: P.showSmooth ? 1.1 : 2.4 },
+  const lw = P.lineWidth || 2.6;
+  if (P.showMean) traces.push({ x: xs, y: clean(np.y), mode: "lines", name: names.mean || "Mean", meta: "mean", line: { color: hexA(color, P.showSmooth ? 0.45 : 1), width: P.showSmooth ? Math.max(0.6, lw * 0.42) : lw },
     customdata: np.n, hovertemplate: `${hx}<br>y = %{y:.3f}<br>n = %{customdata} px<extra>mean</extra>` });
-  if (P.showSmooth) traces.push({ x: xs, y: clean(sm), mode: "lines", name: `Smoothed (σ = ${P.smooth} bins)`, line: { color, width: 2.6 },
+  if (P.showSmooth) traces.push({ x: xs, y: clean(sm), mode: "lines", name: names.smooth || `Smoothed (σ = ${P.smooth} bins)`, meta: "smooth", line: { color, width: lw },
     hovertemplate: `${hx}<br>y = %{y:.3f}<extra>smoothed</extra>` });
 
   const shapes = [], annotations = [];
@@ -74,7 +78,7 @@ export function drawProfile(el, result, metrics, P) {
       annotations.push({ x: d, yref: "paper", y: 1, text: name, showarrow: false, yanchor: "bottom", font: { size: fs - 2, color: c } });
     }
   }
-  const lg = legendLayout(P.legend, fs);
+  const lg = legendLayout(P.legend, fs, P.legendXY);
   const layout = {
     title: { text: P.title, font: { size: fs + 2 } },
     font: { family: P.font, size: fs, color: "#0f172a" },
@@ -92,7 +96,7 @@ export function drawProfile(el, result, metrics, P) {
     if (layout.yaxis.range[0] == null) layout.yaxis.range[0] = Math.min(0, ...fin);
     if (layout.yaxis.range[1] == null) layout.yaxis.range[1] = Math.max(...fin) * 1.05;
   }
-  Plotly().react(el, traces, layout, CONFIG);
+  Plotly().react(el, traces, layout, EDIT_CONFIG);
   return { x: xs, y: np.y, sd: np.sd, n: np.n, smoothed: sm };
 }
 
@@ -137,29 +141,131 @@ export function draw3D(el, result, P) {
 }
 
 export const GROUP_COLORS = ["#dc2626", "#2563eb", "#16a34a", "#9333ea", "#ea580c", "#0891b2", "#be185d", "#4d7c0f", "#475569", "#a16207"];
+// Colour-blind-safe sample colours (Okabe–Ito, then Tol); after 12 samples the line style changes too.
+export const SAMPLE_COLORS = ["#0072B2", "#E69F00", "#009E73", "#CC79A7", "#D55E00", "#56B4E9", "#000000", "#882255", "#44AA99", "#999933", "#AA4499", "#6699CC"];
+export const SAMPLE_DASHES = ["solid", "dash", "dot", "dashdot"];
+
+/** Shared layout for the comparison graph; C = S.cmp (style + ranges). */
+function compareLayout(C, xLabel, yLabel, nLegend) {
+  const fs = C.fontSize || 12;
+  const pos = C.legend || (nLegend > 6 ? "outside-right" : "top-right");
+  const lg = legendLayout(pos, fs, C.legendXY);
+  const rng = (lo, hi) => lo == null && hi == null ? undefined : [lo ?? 0, hi];
+  const layout = {
+    title: C.title ? { text: C.title, font: { size: fs + 2 } } : undefined,
+    font: { family: C.font || "Arial", size: fs, color: "#0f172a" }, ...lg,
+    margin: { ...lg.margin, t: C.title ? 48 : (lg.margin.t > 48 ? lg.margin.t : 20) },
+    xaxis: { title: { text: C.xLabel || xLabel }, ticks: "outside", showline: true, linecolor: "#334155", gridcolor: "#e2e8f0", showgrid: C.grid !== false, zeroline: false },
+    yaxis: { title: { text: C.yLabel || yLabel }, ticks: "outside", showline: true, linecolor: "#334155", gridcolor: "#e2e8f0", showgrid: C.grid !== false, zeroline: false },
+    paper_bgcolor: "#fff", plot_bgcolor: "#fff", hovermode: "closest",
+  };
+  const xr = rng(C.xMin, C.xMax), yr = rng(C.yMin, C.yMax);
+  if (xr) { layout.xaxis.range = xr; layout.xaxis.autorange = false; }
+  if (yr) { layout.yaxis.range = yr; layout.yaxis.autorange = false; }
+  return layout;
+}
+const fillRange = (el, layout) => {      // an open-ended range ("from 0, max auto") needs the data's far end
+  for (const ax of ["xaxis", "yaxis"]) {
+    const r = layout[ax].range; if (!r || r[1] != null) continue;
+    let hi = -Infinity; for (const t of el.data || []) for (const v of (ax === "xaxis" ? t.x : t.y) || []) if (v != null && v > hi) hi = v;
+    r[1] = Number.isFinite(hi) ? hi * (ax === "yaxis" ? 1.05 : 1) : 1;
+  }
+};
+
+function quietRange(el, layout) {      // programmatic range: do not feed it back as a user zoom
+  fillRange(el, layout);
+  const upd = {};
+  if (layout.xaxis.range) upd["xaxis.range"] = layout.xaxis.range;
+  if (layout.yaxis.range) upd["yaxis.range"] = layout.yaxis.range;
+  el._silent = true;
+  Promise.resolve(Plotly().relayout(el, upd)).finally(() => { el._silent = false; });
+}
+
+/** One coloured line per sample: samples = [{key, name, group, color, dash, x, y}] */
+export function drawSampleCompare(el, samples, C, xLabel, yLabel) {
+  if (!samples.length) { emptyPlot(el, "Add samples to the batch to compare them"); return; }
+  const lw = C.lineWidth || 2.2;
+  const traces = samples.map(smp => ({
+    x: smp.x, y: smp.y.map(v => Number.isNaN(v) ? null : v), mode: "lines", meta: smp.key,
+    line: { color: smp.color, width: lw, dash: smp.dash },
+    name: smp.label || (smp.group && smp.group !== smp.name ? `${smp.name} · ${smp.group}` : smp.name),
+    hovertemplate: `${smp.name}<br>%{x:.1f}, %{y:.3f}<extra></extra>`,
+  }));
+  const layout = compareLayout(C, xLabel, yLabel, samples.length);
+  Plotly().react(el, traces, layout, EDIT_CONFIG);
+  if (layout.xaxis.range || layout.yaxis.range) quietRange(el, layout);
+}
 
 /** Group comparison: series = [{group, color, x, mean, band, samples:[{name, x, y}]}] */
-export function drawCompare(el, series, P, xLabel, yLabel) {
+export function drawCompare(el, series, C, xLabel, yLabel) {
   if (!series.length) { emptyPlot(el, "Add samples to the batch to compare groups"); return; }
+  const lw = C.lineWidth || 2.6, labels = C.groupLabels || {};
   const traces = [];
   for (const s of series) {
-    if (P.showSamples) for (const smp of s.samples) traces.push({ x: smp.x, y: smp.y.map(v => Number.isNaN(v) ? null : v), mode: "lines", line: { color: hexA(s.color, 0.3), width: 1 },
+    const gname = labels[s.group] || `${s.group} (n = ${s.samples.length})`;
+    if (C.showSamples) for (const smp of s.samples) traces.push({ x: smp.x, y: smp.y.map(v => Number.isNaN(v) ? null : v), mode: "lines", line: { color: hexA(s.color, 0.3), width: Math.max(0.6, lw * 0.4) },
       name: smp.name, legendgroup: s.group, showlegend: false, hovertemplate: `${smp.name}<br>%{x:.1f}, %{y:.3f}<extra></extra>` });
-    if (P.band !== "none") {
+    if (C.band !== "none") {
       const lo = s.mean.map((v, i) => v - s.band[i]), hi = s.mean.map((v, i) => v + s.band[i]);
-      traces.push({ x: s.x, y: lo.map(v => Number.isNaN(v) ? null : v), mode: "lines", line: { width: 0 }, legendgroup: s.group, showlegend: false, hoverinfo: "skip" });
-      traces.push({ x: s.x, y: hi.map(v => Number.isNaN(v) ? null : v), mode: "lines", line: { width: 0 }, fill: "tonexty", fillcolor: hexA(s.color, 0.16), legendgroup: s.group, showlegend: false, hoverinfo: "skip" });
+      traces.push({ x: s.x, y: lo.map(v => Number.isNaN(v) ? null : v), mode: "lines", line: { width: 0 }, name: `${gname} − ${C.band === "sem" ? "SEM" : "SD"}`, legendgroup: s.group, showlegend: false, hoverinfo: "skip" });
+      traces.push({ x: s.x, y: hi.map(v => Number.isNaN(v) ? null : v), mode: "lines", line: { width: 0 }, fill: "tonexty", fillcolor: hexA(s.color, 0.16), name: `${gname} + ${C.band === "sem" ? "SEM" : "SD"}`, legendgroup: s.group, showlegend: false, hoverinfo: "skip" });
     }
-    traces.push({ x: s.x, y: s.mean.map(v => Number.isNaN(v) ? null : v), mode: "lines", line: { color: s.color, width: 2.6 }, name: `${s.group} (n = ${s.samples.length})`, legendgroup: s.group,
+    traces.push({ x: s.x, y: s.mean.map(v => Number.isNaN(v) ? null : v), mode: "lines", line: { color: s.color, width: lw }, name: gname, meta: "group:" + s.group, legendgroup: s.group,
       hovertemplate: `${s.group}<br>%{x:.1f}, %{y:.3f}<extra></extra>` });
   }
-  Plotly().react(el, traces, {
-    font: { family: "Arial", size: 12 }, margin: { l: 70, r: 20, t: 20, b: 58 },
-    xaxis: { title: { text: xLabel }, ticks: "outside", showline: true, linecolor: "#334155", gridcolor: "#e2e8f0", range: P.xMax != null ? [0, P.xMax] : undefined },
-    yaxis: { title: { text: yLabel }, ticks: "outside", showline: true, linecolor: "#334155", gridcolor: "#e2e8f0", zeroline: false },
-    legend: { x: 0.99, y: 0.99, xanchor: "right", yanchor: "top", bgcolor: "rgba(255,255,255,.85)", bordercolor: "#e2e8f0", borderwidth: 1 },
-    paper_bgcolor: "#fff", plot_bgcolor: "#fff", hovermode: "closest",
-  }, CONFIG);
+  const layout = compareLayout(C, xLabel, yLabel, series.length);
+  Plotly().react(el, traces, layout, EDIT_CONFIG);
+  if (layout.xaxis.range || layout.yaxis.range) quietRange(el, layout);
+}
+
+/**
+ * Edits made on the graph itself (titles, axis titles, legend text and position, zoom) are written
+ * back into the settings object, so they stick and reach every export. map = { title, xLabel, yLabel,
+ * legend, legendXY, xMin, xMax, yMin, yMax } (property names in `target`); onName(meta, name).
+ */
+export function watchEdits(el, target, onChange, onName) {
+  if (el._watching) return; el._watching = true;
+  const r = (v) => +(+v).toPrecision(4);
+  el.on("plotly_relayout", (ev) => {
+    if (el._silent) return;
+    let changed = false;
+    const set = (k, v) => { if (target[k] !== v) { target[k] = v; changed = true; } };
+    if ("title.text" in ev) set("title", ev["title.text"]);
+    if ("xaxis.title.text" in ev) set("xLabel", ev["xaxis.title.text"]);
+    if ("yaxis.title.text" in ev) set("yLabel", ev["yaxis.title.text"]);
+    if ("legend.x" in ev || "legend.y" in ev) { set("legend", "custom"); target.legendXY = { x: ev["legend.x"] ?? el.layout.legend.x, y: ev["legend.y"] ?? el.layout.legend.y, xanchor: el.layout.legend.xanchor, yanchor: el.layout.legend.yanchor }; changed = true; }
+    if ("xaxis.range[0]" in ev) { set("xMin", r(ev["xaxis.range[0]"])); set("xMax", r(ev["xaxis.range[1]"])); }
+    if ("yaxis.range[0]" in ev) { set("yMin", r(ev["yaxis.range[0]"])); set("yMax", r(ev["yaxis.range[1]"])); }
+    if (ev["xaxis.autorange"]) { set("xMin", null); set("xMax", null); }
+    if (ev["yaxis.autorange"]) { set("yMin", null); set("yMax", null); }
+    if (changed) onChange();
+  });
+  el.on("plotly_restyle", (ev) => {
+    if (!ev || !ev[0] || !("name" in ev[0])) return;
+    const idx = ev[1] || [];
+    idx.forEach((i, k) => { const t = el.data[i]; const nm = Array.isArray(ev[0].name) ? ev[0].name[k] : ev[0].name; if (t && t.meta) onName(t.meta, nm); });
+  });
+}
+
+/** What the graph shows right now, as traces for the Excel export (+ figure properties for its chart). */
+export function graphForExport(el, ranges = {}) {
+  const L = el.layout || {}, traces = [];
+  let lastColor = "#444444";
+  for (const t of el.data || []) {
+    if (t.visible === "legendonly" || t.visible === false || !t.x) continue;
+    const isBand = t.line && t.line.width === 0;
+    const color = isBand ? (t.fillcolor || lastColor) : (t.line && t.line.color) || lastColor;
+    if (!isBand) lastColor = color;
+    traces.push({ name: t.name || "series", x: Array.from(t.x, v => v == null ? NaN : +v), y: Array.from(t.y, v => v == null ? NaN : +v),
+      color: isBand ? lastColor : color, dash: isBand ? "dot" : (t.line && t.line.dash) || "solid", width: isBand ? 0.75 : (t.line && t.line.width) || 2,
+      alpha: isBand ? 0.6 : (/rgba\([^)]*,\s*0?\.\d+\)/.test(color) ? +/,\s*(0?\.\d+)\)/.exec(color)[1] : 1), legend: t.showlegend !== false });
+  }
+  const txt = (o) => o && (o.text ?? o) || "";
+  // only limits the person set are passed on; otherwise Excel picks tidy ticks itself
+  const ax = (a, lo, hi) => ({ min: lo ?? undefined, max: hi ?? undefined, log: !!(a && a.type === "log") });
+  const lp = L.showlegend === false ? "none" : (L.legend && L.legend.x > 1 ? "r" : L.legend && L.legend.y > 1 ? "t" : "r");
+  return { traces, fig: { title: txt(L.title), xTitle: txt(L.xaxis && L.xaxis.title), yTitle: txt(L.yaxis && L.yaxis.title), font: (L.font && L.font.family) || "Arial",
+    fontSize: Math.round(((L.font && L.font.size) || 12) * 0.9), legend: lp, grid: !(L.yaxis && L.yaxis.showgrid === false), x: ax(L.xaxis, ranges.xMin, ranges.xMax), y: ax(L.yaxis, ranges.yMin, ranges.yMax) } };
 }
 
 export function downloadPlot(el, fmt, name, E) {

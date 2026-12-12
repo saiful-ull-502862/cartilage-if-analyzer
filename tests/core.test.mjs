@@ -162,3 +162,18 @@ test("a polygon ROI whose top edge follows the surface gives the same profile as
     assert.ok(Math.abs(a - b) < Math.max(1.5, 0.03 * (a - 100)), `depth ${d}: auto ${a.toFixed(1)} vs polygon ${b.toFixed(1)}`);
   }
 });
+
+test("xlsx writer: graph export has a chart sheet referencing the data sheet", async () => {
+  const { makeXlsx, graphSheets } = await import("../assets/js/xlsx.js");
+  const { unzipSync, strFromU8 } = await import("../assets/vendor/fflate.mjs");
+  const tr = [{ name: "A", x: [0, 1, 2], y: [1, 2, 3], color: "#0072B2", dash: "dash", width: 2 },
+              { name: "B's", x: [0, 1], y: [3, 1], color: "rgba(230,159,0,0.5)", dash: "solid", width: 1, legend: false }];
+  const blob = makeXlsx(graphSheets(tr, { title: "T", xTitle: "Depth (µm)", yTitle: "I", y: { min: 0 } }));
+  const files = unzipSync(new Uint8Array(await blob.arrayBuffer()));
+  const chart = strFromU8(files["xl/charts/chart1.xml"]);
+  assert.ok(chart.includes("'graph data'!$A$2:$A$4") && chart.includes("'graph data'!$D$2:$D$3"));
+  assert.ok(chart.includes('val="0072B2"') && chart.includes('val="E69F00"') && chart.includes('<a:prstDash val="dash"/>'));
+  assert.ok(chart.includes('<c:legendEntry><c:idx val="1"/><c:delete val="1"/>'));
+  assert.ok(strFromU8(files["xl/worksheets/sheet1.xml"]).includes('<drawing r:id="rId1"/>'));
+  assert.ok(strFromU8(files["[Content_Types].xml"]).includes("/xl/charts/chart1.xml"));
+});
