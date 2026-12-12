@@ -7,9 +7,7 @@
 <meta name="description" content="Client-side analysis of immunofluorescence intensity versus depth in articular cartilage." />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f172a'/%3E%3Cpath d='M5 10c6-4 16-4 22 0' stroke='%23facc15' stroke-width='2.5' fill='none'/%3E%3Cpath d='M6 15h20M6 20h20M6 25h20' stroke='%23ef4444' stroke-width='2' opacity='.9'/%3E%3C/svg%3E" />
 <link rel="stylesheet" href="assets/css/app.css" />
-<!-- UTIF reads Deflate TIFFs through pako.inflate; the real inflater is attached by decode.js -->
-<script>self.pako = { inflate: (d) => self.__inflate(d) };</script>
-<script src="assets/vendor/UTIF.js"></script>
+<script src="assets/vendor/geotiff.min.js"></script>
 <script src="assets/vendor/plotly.min.js"></script>
 </head>
 <body>
@@ -41,7 +39,7 @@
     <a class="btn ghost" href="https://github.com/saiful-ull-502862/cartilage-if-analyzer" target="_blank" rel="noopener">GitHub</a>
   </div>
 </header>
-<input type="file" id="file-input" accept=".tif,.tiff,.png,.jpg,.jpeg,image/*" hidden />
+<input type="file" id="file-input" hidden />
 <input type="file" id="session-input" accept=".json,application/json" hidden />
 
 <div id="banners" class="banners" aria-live="polite"></div>
@@ -55,9 +53,17 @@
       <div class="body">
         <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Open image">
           <strong>Drop an image here</strong> or click to browse
-          <small>TIFF (8/16-bit, multi-channel), PNG, JPEG</small>
+          <small>TIFF / OME-TIFF / BigTIFF (8–32-bit, multi-channel), PNG (8/16-bit), JPEG, BMP, WebP</small>
         </div>
         <div id="image-info" class="info" hidden></div>
+        <div class="row wrap orient" id="orient-row" hidden>
+          <span class="lbl">Orientation</span>
+          <button class="btn small" data-orient="ccw" title="Rotate 90° counter-clockwise">⟲ 90°</button>
+          <button class="btn small" data-orient="cw" title="Rotate 90° clockwise">⟳ 90°</button>
+          <button class="btn small" data-orient="flipV" title="Flip upside down">⇅ Flip</button>
+          <button class="btn small" data-orient="flipH" title="Mirror left–right">⇆ Mirror</button>
+          <small class="hint">Turn the image so the articular surface is at the top.</small>
+        </div>
         <label class="field"><span class="fl">Signal channel</span>
 <select data-s="signalChannel" data-type="int" data-effect="analyze" id="sel-signal"></select>
         </label>
@@ -96,11 +102,12 @@
           <button class="tool" data-tool="exclude" title="Polygon to remove cracks, folds, debris (X)">⊘ Exclude area</button>
           <button class="btn" id="btn-auto-roi">Auto-detect</button>
         </div>
+        <button class="btn primary" id="btn-fit-surface" title="Turn the ROI into a polygon whose top edge follows the articular surface">⤒ Fit ROI to surface</button>
         <div class="row">
           <button class="btn subtle" id="btn-clear-excl">Clear exclusions</button>
           <button class="btn subtle" id="btn-clear-roi">Clear ROI</button>
         </div>
-        <small class="hint">Include some empty slide above the cartilage: it is used for the background level.</small>
+        <small class="hint">Draw a box that includes a little empty slide above the cartilage, then <b>Fit ROI to surface</b>: the top edge snaps to the surface (drag its points to adjust) and the slide strip becomes the background region.</small>
       </div>
     </section>
 
@@ -111,14 +118,14 @@
 <select data-s="surface.mode" data-effect="analyze">
             <option value="auto">Auto-detect (recommended)</option>
             <option value="manual">Draw the surface line</option>
-            <option value="flat">Flat — top edge of the ROI</option>
+            <option value="flat">Top edge of the ROI (rectangle or fitted polygon)</option>
           </select>
         </label>
         <button class="btn" data-tool="surface" id="btn-draw-surface">✎ Draw surface line</button>
         <label class="field"><span class="fl">Detect on channel</span>
 <select data-s="surface.channel" data-effect="analyze" id="sel-surface-ch"></select>
         </label>
-        <label class="field check"><input type="checkbox" data-s="surface.autoThreshold" data-type="bool" data-effect="analyze" /> Automatic edge threshold (Otsu)</label>
+        <label class="field check"><input type="checkbox" data-s="surface.autoThreshold" data-type="bool" data-effect="analyze" /> Automatic edge threshold</label>
         <label class="field" id="row-surface-thr">Edge threshold <output data-for="surface.threshold"></output>
           <input type="range" min="0" max="255" step="1" data-s="surface.threshold" data-type="num" data-effect="analyze" id="rng-surface-thr" />
         </label>
@@ -388,7 +395,7 @@
       <button class="btn" id="btn-batch-load">Load batch…</button>
       <button class="btn subtle" id="btn-batch-clear">Clear</button>
     </div>
-    <input type="file" id="batch-files" multiple accept=".tif,.tiff,.png,.jpg,.jpeg,image/*" hidden />
+    <input type="file" id="batch-files" multiple hidden />
     <input type="file" id="batch-json" accept=".json" hidden />
     <div class="progress" id="batch-progress" hidden><div></div><span></span></div>
     <div class="table-wrap"><table class="table" id="batch-table"></table></div>
@@ -425,8 +432,9 @@
       <ol class="howto">
         <li><b>Open</b> a TIFF straight from the microscope when you can (keeps 16-bit values and the pixel size). PNG/JPEG work, but are 8-bit.</li>
         <li><b>Calibrate</b>: pixel size is read from metadata, detected from a white scale bar, measured with two clicks, or typed in.</li>
-        <li><b>Draw the ROI</b> over cartilage, including a strip of empty slide above it (used as background). Exclude cracks or folds with <i>Exclude area</i>.</li>
-        <li><b>Check the yellow surface line.</b> If detection is off, adjust the threshold or draw it by hand.</li>
+        <li><b>Turn the image</b> (step 1) if needed so the articular surface is at the top.</li>
+        <li><b>Draw the ROI</b> over cartilage, including a strip of empty slide above it. Burned-in scale-bar boxes are excluded automatically; exclude cracks or folds with <i>Exclude area</i>.</li>
+        <li><b>Check the yellow surface line</b>, then press <i>Fit ROI to surface</i>: the ROI becomes a polygon whose top edge is the surface (drag its points to correct it) and the slide strip becomes the background region.</li>
         <li><b>Set the depth range.</b> Drag <i>End</i> (or click <i>Click where bone starts</i>) until the red shading covers the subchondral bone. Or trace the boundary with <i>Draw bone boundary</i> — then thickness-normalised depth uses that line as 100 %.</li>
         <li><b>Read and export</b> the profile and metrics; add the sample to the batch to compare groups.</li>
       </ol>

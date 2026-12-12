@@ -1,6 +1,6 @@
 // Settings model: defaults, persistence, and two-way binding to [data-s] controls.
 
-export const APP_VERSION = "2.0.0";
+export const APP_VERSION = "2.1.0";
 
 export const DEFAULTS = {
   signalChannel: 0, displayGain: 1,

@@ -50,14 +50,13 @@ export function initBatch(ctx) {
         const img = await decodeFile(f);
         // calibration
         let um = null, src = null, bar = null;
+        if (img.bitDepth === 8) bar = detectScaleBar(ctx.rawRGBA(img), img.W, img.H);
         if (S.batch.calMode === "current") { um = A.cal.umPerPx; src = "current image"; }
         else {
           if (img.umPerPxMeta) { um = img.umPerPxMeta; src = img.metaSource; }
-          else if (img.bitDepth === 8 && img.channels.length >= 3) {
-            const rgba = new Uint8ClampedArray(img.W * img.H * 4), [r, g, b] = img.channels;
-            for (let i = 0; i < img.W * img.H; i++) { rgba[4 * i] = r[i]; rgba[4 * i + 1] = g[i]; rgba[4 * i + 2] = b[i]; }
-            bar = detectScaleBar(rgba, img.W, img.H);
-            if (bar) { um = A.cal.lengthUm / bar.lengthPx; src = `scale bar (${bar.lengthPx} px = ${A.cal.lengthUm} µm)`; }
+          else if (img.bitDepth === 8) {
+            bar = detectScaleBar(ctx.rawRGBA(img), img.W, img.H);
+            if (bar) { um = A.cal.lengthUm / bar.lengthPx; src = `scale bar (${(+bar.lengthPx).toFixed(1)} px = ${A.cal.lengthUm} µm)`; }
           }
           if (!um && A.cal.umPerPx) { um = A.cal.umPerPx; src = "current image (no calibration in file)"; }
         }
@@ -65,12 +64,14 @@ export function initBatch(ctx) {
         let roi = null;
         if (S.batch.roiMode === "same" && A.ann.roi) roi = clone(A.ann.roi);
         else {
-          const exclude = bar && bar.kind === "bottom" ? { x: 0, y: bar.row - 40, w: img.W, h: img.H } : bar && bar.kind === "right" ? { x: bar.col - 40, y: 0, w: img.W, h: img.H } : null;
+          const exclude = bar && bar.box ? bar.box : null;
           const m = await w2call({ type: "autoRoi", channel: "sum", exclude });
           if (m.box) roi = { type: "rect", ...m.box };
         }
         if (!roi) throw new Error("no tissue found for the ROI");
-        const ann = { roi, exclusions: [], surfaceLine: null, deepLine: null, bgRegion: S.bg.mode === "region" ? A.ann.bgRegion : null };
+        const bx = bar && bar.box;
+        const ann = { roi, exclusions: bx ? [[{ x: bx.x, y: bx.y }, { x: bx.x + bx.w, y: bx.y }, { x: bx.x + bx.w, y: bx.y + bx.h }, { x: bx.x, y: bx.y + bx.h }]] : [],
+          surfaceLine: null, deepLine: null, bgRegion: S.bg.mode === "region" ? A.ann.bgRegion : null };
         const settings = clone(S);
         if (settings.surface.mode === "manual") settings.surface.mode = "auto";
         if (settings.signalChannel >= img.channels.length) settings.signalChannel = 0;
