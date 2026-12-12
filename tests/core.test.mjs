@@ -1,0 +1,134 @@
+// Run with:  node --test tests/
+// Synthetic cartilage images with known answers check the analysis core end to end.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { analyze } from "../assets/js/core/analysis.js";
+import { computeMetrics } from "../assets/js/core/metrics.js";
+import { detectScaleBar, autoTissueBox } from "../assets/js/core/calibration.js";
+import { rasterizePolygon } from "../assets/js/core/geometry.js";
+import { erfc } from "../assets/js/core/util.js";
+
+function rng(seed = 1) {
+  let s = seed >>> 0;
+  const u = () => { s = (s * 1664525 + 1013904223) >>> 0; return (s + 0.5) / 4294967296; };
+  return () => Math.sqrt(-2 * Math.log(u())) * Math.cos(2 * Math.PI * u());
+}
+
+/**
+ * Cartilage on a slide: surface at y = top + amp·sin(), cartilage of `thick` px (normal distance),
+ * then subchondral bone (bright, `boneI`) below. Signal = f(depth) + noise. Single channel, 16-bit.
+ */
+function makeImage({ W = 420, H = 420, top = 60, amp = 0, thick = 220, f = d => 120 * Math.exp(-d / 40),
+  noise = 8, boneI = 90, tiltDeg = 0, seed = 7, offset = 0 } = {}) {
+  const g = rng(seed);
+  const ch = new Uint16Array(W * H);
+  const tan = Math.tan(tiltDeg * Math.PI / 180), cos = Math.cos(tiltDeg * Math.PI / 180);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const s = top + amp * Math.sin(2 * Math.PI * x / W) + tan * (x - W / 2);
+    const d = (y + 0.5 - s) * cos;                    // pixel-centre sampling                          // normal distance for a planar tilted surface
+    let v = d < 0 ? 4 + 2 * g() : d < thick ? f(d) + noise * g() : boneI + noise * g();
+    ch[y * W + x] = Math.max(0, Math.min(65535, Math.round(v + offset)));
+  }
+  return { W, H, channels: [ch], maxVal: 65535, isRGB8: false };
+}
+const valueAt = (prof, depth) => { let b = 0; for (let i = 0; i < prof.x.length; i++) if (Math.abs(prof.x[i] - depth) < Math.abs(prof.x[b] - depth)) b = i; return prof.mean[b]; };
+
+test("geometric mask gives an unbiased profile through the dim deep zone", () => {
+  const img = makeImage({ amp: 12, offset: 100 });      // camera dark offset keeps noise unclipped
+  const r = analyze(img, { roi: { type: "rect", x: 20, y: 20, w: 380, h: 250 }, umPerPx: 1,
+    window: { startUm: 0, endUm: 215 }, depthMode: "vertical" });
+  const truth = d => 120 * Math.exp(-d / 40);
+  for (const d of [10, 40, 80, 120, 160, 200]) {
+    const got = valueAt(r.profileUm, d) - 100;
+    assert.ok(Math.abs(got - truth(d)) < Math.max(1.5, 0.03 * truth(d)), `depth ${d}: got ${got.toFixed(1)} vs ${truth(d).toFixed(1)}`);
+  }
+  assert.ok(r.profileUm.x.at(-1) > 210, "profile reaches the depth limit");
+});
+
+test("depth window end removes subchondral bone; full window would include it", () => {
+  const img = makeImage({ amp: 10, boneI: 150 });
+  const roi = { type: "rect", x: 20, y: 30, w: 380, h: 370 };
+  const full = analyze(img, { roi, umPerPx: 2 });
+  const cut = analyze(img, { roi, umPerPx: 2, window: { startUm: 0, endUm: 430 } });
+  assert.ok(full.maxDepthUm > 600, `available depth ${full.maxDepthUm}`);
+  assert.ok(valueAt(full.profileUm, 520) > 120, "bone visible without a limit");
+  assert.ok(cut.profileUm.x.at(-1) <= 432, "profile stops at the limit");
+  assert.ok(Math.max(...cut.profileUm.mean.slice(-20)) < 20, "no bone values inside the window");
+});
+
+test("drawn bone boundary excludes bone and sets 100 % thickness", () => {
+  const img = makeImage({ amp: 0, boneI: 150 });
+  const deepLine = [{ x: 0, y: 60 + 220 }, { x: 420, y: 60 + 220 }];
+  const r = analyze(img, { roi: { type: "rect", x: 10, y: 30, w: 400, h: 370 }, umPerPx: 1, deepLine });
+  assert.ok(Math.abs(r.profileUm.x.at(-1) - 220) < 3, `ends at ${r.profileUm.x.at(-1)}`);
+  assert.ok(r.profileNorm.x.at(-1) > 0.98);
+  assert.ok(r.profileNorm.mean.at(-1) < 15, "deepest normalized bin is cartilage, not bone");
+});
+
+test("narrow ROI (40 px) still yields a full profile", () => {
+  const img = makeImage();
+  const r = analyze(img, { roi: { type: "rect", x: 200, y: 30, w: 40, h: 240 }, umPerPx: 1, window: { endUm: 200 } });
+  assert.ok(r.profileUm.x.length > 150, `points: ${r.profileUm.x.length}`);
+});
+
+test("surface detection rejects a debris speck above the surface", () => {
+  const img = makeImage({ amp: 0 });
+  const ch = img.channels[0];
+  for (let y = 40; y < 44; y++) for (let x = 150; x < 154; x++) ch[y * img.W + x] = 300;
+  const r = analyze(img, { roi: { type: "rect", x: 20, y: 20, w: 380, h: 250 }, umPerPx: 1 });
+  for (let c = 125; c < 140; c++) assert.ok(Math.abs(r.surfaceY[c] - 60) < 2.5, `col ${c + 20}: ${r.surfaceY[c]}`);
+});
+
+test("normal-to-surface depth is correct on a tilted surface; vertical depth is stretched", () => {
+  const img = makeImage({ tiltDeg: 30, amp: 0, top: 160, thick: 400, boneI: 0, noise: 3, H: 560 });
+  const roi = { type: "rect", x: 60, y: 20, w: 300, h: 520 };
+  const opts = { roi, umPerPx: 1, window: { endUm: 150 }, background: { mode: "manual", value: 0 } };
+  const nm = analyze(img, { ...opts, depthMode: "normal" });
+  const vt = analyze(img, { ...opts, depthMode: "vertical" });
+  const mN = computeMetrics(nm.profileUm, nm.profileNorm, { bg: { mean: 0, sd: 3 } });
+  const mV = computeMetrics(vt.profileUm, vt.profileNorm, { bg: { mean: 0, sd: 3 } });
+  assert.ok(Math.abs(mN.expLambda - 40) < 3, `normal λ=${mN.expLambda}`);
+  assert.ok(mV.expLambda > 44, `vertical λ=${mV.expLambda} should exceed 40/cos30≈46`);
+});
+
+test("erfc diffusion fit recovers the penetration length", () => {
+  const L = 90;
+  const x = [], mean = [], sd = [], n = [];
+  for (let d = 0.5; d < 300; d += 1) { x.push(d); mean.push(100 * erfc(d / L)); sd.push(0); n.push(100); }
+  const m = computeMetrics({ x, mean, sd, n }, null, { bg: { mean: 0, sd: 1 }, timeH: 24 });
+  assert.ok(Math.abs(m.erfcL - L) / L < 0.01, `L=${m.erfcL}`);
+  assert.ok(Math.abs(m.Deff - L * L / (4 * 24 * 3600)) / m.Deff < 0.03);
+});
+
+test("legacy signal-threshold mask is flagged", () => {
+  const img = makeImage();
+  const r = analyze(img, { roi: { type: "rect", x: 20, y: 20, w: 380, h: 250 }, umPerPx: 1, mask: { mode: "signal", threshold: 25 } });
+  assert.ok(r.warnings.some(w => /biased/.test(w)));
+});
+
+test("scale bar length counts both end pixels", () => {
+  const W = 300, H = 200, rgba = new Uint8ClampedArray(W * H * 4);
+  for (let y = 185; y < 189; y++) for (let x = 200; x < 290; x++) { const i = (y * W + x) * 4; rgba[i] = rgba[i + 1] = rgba[i + 2] = 255; }
+  const b = detectScaleBar(rgba, W, H);
+  assert.equal(b.lengthPx, 90);
+  assert.equal(b.thicknessPx, 4);
+});
+
+test("auto tissue box covers the dim deep zone", () => {
+  const img = makeImage({ boneI: 0, thick: 220, noise: 3, f: d => 20 + 120 * Math.exp(-d / 40) });  // cartilage autofluorescence > slide
+  const b = autoTissueBox(img.channels[0], img.W, img.H);
+  assert.ok(b.y + b.h > 60 + 200, `box bottom ${b.y + b.h}`);
+});
+
+test("polygon rasterization area", () => {
+  const m = rasterizePolygon([{ x: 10, y: 10 }, { x: 60, y: 10 }, { x: 60, y: 40 }, { x: 10, y: 40 }], 0, 0, 100, 100);
+  assert.equal(m.reduce((a, b) => a + b, 0), 50 * 30);
+});
+
+test("exponential fit with a baseline recovers λ despite tissue autofluorescence", () => {
+  const x = [], mean = [], sd = [], n = [];
+  for (let d = 0.5; d < 500; d += 2) { x.push(d); mean.push(50 * Math.exp(-d / 80) + 20); sd.push(0); n.push(100); }
+  const m = computeMetrics({ x, mean, sd, n }, null, { bg: { mean: 0, sd: 1 } });
+  assert.ok(Math.abs(m.expLambda - 80) < 1, `λ=${m.expLambda}`);
+  assert.ok(Math.abs(m.expC - 20) < 0.5);
+});

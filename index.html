@@ -1,356 +1,452 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Cartilage IF — Depth-Profile Analyzer</title>
-<meta name="description" content="Interactive web app to extract red-channel intensity-vs-depth profiles from cartilage immunofluorescence images." />
-
-<!-- Plotly for interactive plots -->
-<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
-<!-- SheetJS for Excel export -->
-<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-<!-- FileSaver for cross-browser downloads -->
-<script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
-<!-- Tailwind CDN (build mode) -->
-<script src="https://cdn.tailwindcss.com"></script>
-<script>
-  tailwind.config = {
-    theme: {
-      extend: {
-        colors: {
-          ink:    { 900: "#0f172a", 800: "#111827", 700: "#1f2937" },
-          accent: { DEFAULT: "#dc2626", hover: "#b91c1c" }
-        },
-        fontFamily: {
-          sans: ['Inter', 'system-ui', 'sans-serif'],
-          mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace']
-        }
-      }
-    }
-  };
-</script>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css" />
+<meta name="description" content="Client-side analysis of immunofluorescence intensity versus depth in articular cartilage." />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f172a'/%3E%3Cpath d='M5 10c6-4 16-4 22 0' stroke='%23facc15' stroke-width='2.5' fill='none'/%3E%3Cpath d='M6 15h20M6 20h20M6 25h20' stroke='%23ef4444' stroke-width='2' opacity='.9'/%3E%3C/svg%3E" />
+<link rel="stylesheet" href="assets/css/app.css" />
+<!-- UTIF reads Deflate TIFFs through pako.inflate; the real inflater is attached by decode.js -->
+<script>self.pako = { inflate: (d) => self.__inflate(d) };</script>
+<script src="assets/vendor/UTIF.js"></script>
+<script src="assets/vendor/plotly.min.js"></script>
 </head>
-<body class="bg-slate-50 text-slate-800 font-sans">
-<!-- ============ Header ============ -->
-<header class="bg-gradient-to-r from-ink-900 via-slate-900 to-ink-700 text-white shadow-lg">
-  <div class="max-w-[1600px] mx-auto px-6 py-4 flex items-center justify-between">
-    <div class="flex items-center gap-3">
-      <div class="w-10 h-10 rounded-lg bg-gradient-to-br from-rose-500 to-red-700 grid place-content-center shadow-md ring-1 ring-white/10">
-        <svg viewBox="0 0 24 24" class="w-6 h-6 text-white" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M3 17l5-5 4 4 9-9"/><path d="M14 7h7v7"/>
-        </svg>
-      </div>
-      <div>
-        <h1 class="text-xl font-bold leading-tight">Cartilage IF — Depth-Profile Analyzer</h1>
-        <p class="text-xs text-slate-300 leading-tight">Interactive ROI selection · automatic depth profile · live plot editing · Excel / CSV / PNG export</p>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#1e293b"/><path d="M5 10c6-4 16-4 22 0" stroke="#facc15" stroke-width="2.5" fill="none"/><path d="M6 15h20M6 20h20M6 25h20" stroke="#ef4444" stroke-width="2" opacity=".9"/></svg>
+    <div>
+      <div class="brand-title">Cartilage IF Depth-Profile Analyzer</div>
+      <div class="brand-sub">Runs entirely in your browser · images never leave this computer · <span id="app-version"></span></div>
+    </div>
+  </div>
+  <nav class="tabs" role="tablist" aria-label="Views">
+    <button role="tab" class="tab active" data-tab="profile" aria-selected="true">Depth profile</button>
+    <button role="tab" class="tab" data-tab="3d" aria-selected="false">3D surface</button>
+    <button role="tab" class="tab" data-tab="batch" aria-selected="false">Batch &amp; compare <span class="pill" id="batch-count">0</span></button>
+  </nav>
+  <div class="top-actions">
+    <button class="btn ghost" id="btn-open">Open image…</button>
+    <div class="menu">
+      <button class="btn ghost" id="btn-session" aria-haspopup="true">Session ▾</button>
+      <div class="menu-list" id="session-menu" hidden>
+        <button id="btn-save-session">Save session (.json)</button>
+        <button id="btn-load-session">Load session…</button>
+        <button id="btn-reset-settings">Reset all settings to defaults</button>
       </div>
     </div>
-    <nav class="flex items-center gap-3 text-sm">
-      <a href="index.html"
-         class="px-3 py-1.5 rounded-md bg-white/15 ring-1 ring-white/20 transition font-semibold">2D Profile</a>
-      <a href="surface3d.html"
-         class="px-3 py-1.5 rounded-md bg-white/5 hover:bg-white/15 ring-1 ring-white/10 transition">3D Surface</a>
-      <span class="w-px h-5 bg-white/15"></span>
-      <button id="btn-help"      class="px-3 py-1.5 rounded-md bg-white/5 hover:bg-white/10 ring-1 ring-white/10 transition">How it works</button>
-      <a href="https://github.com/your-username/cartilage-if-analyzer" id="github-link" target="_blank" rel="noopener"
-         class="px-3 py-1.5 rounded-md bg-white/10 hover:bg-white/20 ring-1 ring-white/10 transition flex items-center gap-1.5">
-        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5C5.7.5.5 5.7.5 12c0 5.1 3.3 9.3 7.8 10.9.6.1.8-.3.8-.6v-2c-3.2.7-3.9-1.5-3.9-1.5-.5-1.3-1.3-1.7-1.3-1.7-1.1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2.9-.3 1.9-.4 2.9-.4s2 .1 2.9.4c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.7.8 1.2 1.8 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6 4.5-1.6 7.8-5.8 7.8-10.9C23.5 5.7 18.3.5 12 .5z"/></svg>
-        GitHub
-      </a>
-    </nav>
+    <button class="btn ghost" id="btn-help">Help</button>
+    <a class="btn ghost" href="https://github.com/saiful-ull-502862/cartilage-if-analyzer" target="_blank" rel="noopener">GitHub</a>
   </div>
 </header>
+<input type="file" id="file-input" accept=".tif,.tiff,.png,.jpg,.jpeg,image/*" hidden />
+<input type="file" id="session-input" accept=".json,application/json" hidden />
 
-<!-- ============ Main grid ============ -->
-<main class="max-w-[1600px] mx-auto px-4 sm:px-6 py-5 grid grid-cols-12 gap-5">
+<div id="banners" class="banners" aria-live="polite"></div>
 
-  <!-- ============ LEFT: Image panel ============ -->
-  <section class="col-span-12 xl:col-span-7 bg-white rounded-2xl shadow-sm ring-1 ring-slate-200">
-    <div class="border-b border-slate-200 px-5 py-3 flex items-center justify-between">
-      <h2 class="font-semibold text-slate-900 flex items-center gap-2">
-        <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
-        Image &amp; ROI
-      </h2>
-      <div class="text-xs text-slate-500" id="image-meta">No image loaded</div>
-    </div>
+<main id="workspace" class="layout">
+  <!-- ====================== LEFT: workflow ====================== -->
+  <aside class="sidebar" aria-label="Analysis steps">
 
-    <!-- drop zone -->
-    <div id="dropzone" class="m-5 rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 hover:bg-slate-100 transition cursor-pointer p-6 text-center">
-      <input type="file" id="file-input" accept="image/*" class="hidden" />
-      <div class="flex flex-col items-center gap-2 text-slate-600">
-        <svg class="w-10 h-10 text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M12 16V4M12 4l-4 4M12 4l4 4"/>
-          <path d="M3 16v3a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-3"/>
-        </svg>
-        <div class="text-sm">
-          <span class="font-semibold text-slate-800">Click to upload</span> or drop a PNG/JPG/TIF here
+    <section class="step" data-step="image">
+      <header><span class="num">1</span><h2>Image</h2><span class="status" id="st-image">Not loaded</span></header>
+      <div class="body">
+        <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Open image">
+          <strong>Drop an image here</strong> or click to browse
+          <small>TIFF (8/16-bit, multi-channel), PNG, JPEG</small>
         </div>
-        <div class="text-xs text-slate-500">All processing runs in your browser — images never leave this page.</div>
-      </div>
-    </div>
-
-    <!-- canvas stage -->
-    <div class="px-5 pb-3">
-      <div id="stage-wrap"
-           class="relative bg-black rounded-xl overflow-hidden ring-1 ring-slate-200 mx-auto select-none"
-           style="max-width:100%; aspect-ratio:1/1;">
-        <canvas id="image-canvas" class="absolute inset-0 w-full h-full block"></canvas>
-        <canvas id="overlay-canvas" class="absolute inset-0 w-full h-full block cursor-crosshair"></canvas>
-        <div id="stage-empty"
-             class="absolute inset-0 grid place-content-center text-slate-400 text-sm pointer-events-none">
-          Image will appear here
-        </div>
-      </div>
-      <div class="mt-2 flex items-center justify-between text-xs text-slate-500">
-        <div id="cursor-info">—</div>
-        <div id="zoom-info">100%</div>
-      </div>
-    </div>
-
-    <!-- toolbar -->
-    <div class="px-5 pb-5 border-t border-slate-200 pt-4 grid grid-cols-1 lg:grid-cols-2 gap-4">
-
-      <!-- Calibration -->
-      <div class="rounded-lg ring-1 ring-slate-200 bg-slate-50/60 p-3">
-        <div class="flex items-center justify-between mb-2">
-          <h3 class="text-sm font-semibold text-slate-800">Scale-bar calibration</h3>
-          <span class="text-[10px] uppercase tracking-wider text-slate-500" id="cal-status">Not set</span>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <button id="btn-auto-cal"  class="btn-secondary">Auto-detect 500 µm bar</button>
-          <button id="btn-manual-cal" class="btn-secondary">Pick two points…</button>
-          <label class="text-xs text-slate-600 ml-1">Bar length (µm)
-            <input id="cal-length" type="number" value="500" step="1" min="1"
-                   class="w-20 ml-1 px-2 py-1 rounded border border-slate-300 text-sm" />
-          </label>
-        </div>
-        <div class="mt-2 text-xs text-slate-600">
-          µm/pixel: <span id="cal-um-px" class="font-mono font-semibold text-slate-800">—</span>
-        </div>
-      </div>
-
-      <!-- ROI -->
-      <div class="rounded-lg ring-1 ring-slate-200 bg-slate-50/60 p-3">
-        <div class="flex items-center justify-between mb-2">
-          <h3 class="text-sm font-semibold text-slate-800">Region of interest</h3>
-          <span class="text-[10px] uppercase tracking-wider text-slate-500" id="roi-status">No ROI</span>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <button id="btn-auto-roi" class="btn-secondary">Auto-detect cartilage</button>
-          <button id="btn-clear-roi" class="btn-secondary">Clear</button>
-        </div>
-        <div class="mt-2 text-xs text-slate-600">
-          Drag on the image to draw a rectangle. Drag inside to move, drag the handles at corners/edges to resize.
-        </div>
-        <div class="mt-2 text-xs font-mono text-slate-700" id="roi-coords">—</div>
-      </div>
-
-      <!-- Surface -->
-      <div class="rounded-lg ring-1 ring-slate-200 bg-slate-50/60 p-3">
-        <h3 class="text-sm font-semibold text-slate-800 mb-2">Articular surface</h3>
-        <div class="flex flex-wrap items-center gap-3">
-          <label class="inline-flex items-center gap-2 text-xs text-slate-700">
-            <input id="surface-mode" type="checkbox" checked class="rounded border-slate-400">
-            Auto-detect within ROI
-          </label>
-          <label class="text-xs text-slate-600">Smoothness (px)
-            <input id="surface-smooth" type="range" min="0" max="60" value="15" class="ml-2 align-middle">
-            <span id="surface-smooth-val" class="font-mono">15</span>
-          </label>
-          <label class="text-xs text-slate-600">Bg threshold
-            <input id="bg-threshold" type="range" min="5" max="120" value="25" class="ml-2 align-middle">
-            <span id="bg-threshold-val" class="font-mono">25</span>
-          </label>
-        </div>
-      </div>
-
-      <!-- Run -->
-      <div class="rounded-lg ring-1 ring-slate-200 bg-slate-50/60 p-3 flex items-center gap-3">
-        <button id="btn-compute" class="btn-primary flex-1">⚡ Compute profile</button>
-        <label class="inline-flex items-center gap-2 text-xs text-slate-700">
-          <input id="auto-update" type="checkbox" checked class="rounded border-slate-400">
-          Live update on ROI change
+        <div id="image-info" class="info" hidden></div>
+        <label class="field"><span class="fl">Signal channel</span>
+<select data-s="signalChannel" data-type="int" data-effect="analyze" id="sel-signal"></select>
+        </label>
+        <label class="field"><span class="fl">Display brightness <output data-for="displayGain"></output></span>
+<input type="range" min="0.3" max="4" step="0.1" data-s="displayGain" data-type="num" data-effect="display" />
+          <small class="hint">Display only — analysis always uses the raw pixel values.</small>
         </label>
       </div>
+    </section>
+
+    <section class="step" data-step="cal">
+      <header><span class="num">2</span><h2>Calibration</h2><span class="status" id="st-cal">Not set</span></header>
+      <div class="body">
+        <div class="row">
+          <label class="field grow"><span class="fl">Pixel size (µm / px)</span>
+<input type="number" id="cal-umpx" min="0" step="0.0001" placeholder="enter or detect" />
+          </label>
+        </div>
+        <div class="row">
+          <button class="btn" id="btn-cal-auto">Detect scale bar</button>
+          <button class="btn" id="btn-cal-2pt" data-tool="cal">Measure two points</button>
+        </div>
+        <label class="field"><span class="fl">Scale bar / measured length (µm)</span>
+<input type="number" id="cal-length" value="500" min="0.001" step="any" />
+        </label>
+        <small class="hint" id="cal-source">Read from file metadata when available; otherwise detect the burned-in bar or measure a known length.</small>
+      </div>
+    </section>
+
+    <section class="step" data-step="roi">
+      <header><span class="num">3</span><h2>Region of interest</h2><span class="status" id="st-roi">None</span></header>
+      <div class="body">
+        <div class="toolgrid">
+          <button class="tool" data-tool="rect" title="Drag a rectangle (R)">▭ Rectangle</button>
+          <button class="tool" data-tool="poly" title="Click points, double-click to close (P)">⬠ Polygon</button>
+          <button class="tool" data-tool="exclude" title="Polygon to remove cracks, folds, debris (X)">⊘ Exclude area</button>
+          <button class="btn" id="btn-auto-roi">Auto-detect</button>
+        </div>
+        <div class="row">
+          <button class="btn subtle" id="btn-clear-excl">Clear exclusions</button>
+          <button class="btn subtle" id="btn-clear-roi">Clear ROI</button>
+        </div>
+        <small class="hint">Include some empty slide above the cartilage: it is used for the background level.</small>
+      </div>
+    </section>
+
+    <section class="step" data-step="surface">
+      <header><span class="num">4</span><h2>Articular surface</h2><span class="status" id="st-surface">—</span></header>
+      <div class="body">
+        <label class="field"><span class="fl">Surface</span>
+<select data-s="surface.mode" data-effect="analyze">
+            <option value="auto">Auto-detect (recommended)</option>
+            <option value="manual">Draw the surface line</option>
+            <option value="flat">Flat — top edge of the ROI</option>
+          </select>
+        </label>
+        <button class="btn" data-tool="surface" id="btn-draw-surface">✎ Draw surface line</button>
+        <label class="field"><span class="fl">Detect on channel</span>
+<select data-s="surface.channel" data-effect="analyze" id="sel-surface-ch"></select>
+        </label>
+        <label class="field check"><input type="checkbox" data-s="surface.autoThreshold" data-type="bool" data-effect="analyze" /> Automatic edge threshold (Otsu)</label>
+        <label class="field" id="row-surface-thr">Edge threshold <output data-for="surface.threshold"></output>
+          <input type="range" min="0" max="255" step="1" data-s="surface.threshold" data-type="num" data-effect="analyze" id="rng-surface-thr" />
+        </label>
+        <label class="field"><span class="fl">Surface smoothing (px) <output data-for="surface.smoothSigma"></output></span>
+<input type="range" min="0" max="60" step="1" data-s="surface.smoothSigma" data-type="num" data-effect="analyze" />
+        </label>
+        <fieldset class="seg">
+          <legend>Measure depth</legend>
+          <label><input type="radio" name="depthMode" value="normal" data-s="depthMode" data-effect="analyze" /> Perpendicular to surface</label>
+          <label><input type="radio" name="depthMode" value="vertical" data-s="depthMode" data-effect="analyze" /> Straight down</label>
+        </fieldset>
+      </div>
+    </section>
+
+    <section class="step highlight" data-step="window">
+      <header><span class="num">5</span><h2>Depth range</h2><span class="status" id="st-window">Full depth</span></header>
+      <div class="body">
+        <p class="lead">Limit the analysis to cartilage. Everything deeper than <b>End</b> (e.g. remaining subchondral bone) is shaded <span class="sw red"></span> red on the image and left out.</p>
+        <div class="dual" id="dual-range">
+          <div class="dual-track"><div class="dual-fill" id="dual-fill"></div><div class="dual-avail" id="dual-avail" title="Tissue depth available in the ROI"></div></div>
+          <input type="range" id="rng-start" min="0" max="1000" step="1" aria-label="Start depth" />
+          <input type="range" id="rng-end" min="0" max="1000" step="1" aria-label="End depth" />
+        </div>
+        <div class="dual-scale"><span>0</span><span id="dual-max">1000</span></div>
+        <div class="row">
+          <label class="field grow"><span class="fl">Start (<span class="u">µm</span>)</span>
+<input type="number" id="win-start" min="0" step="1" />
+          </label>
+          <label class="field grow"><span class="fl">End (<span class="u">µm</span>)</span>
+<input type="number" id="win-end" min="0" step="1" placeholder="full" />
+          </label>
+        </div>
+        <div class="row wrap presets" id="win-presets">
+          <button class="chip" data-end="">Full</button>
+          <button class="chip" data-end="500">500</button>
+          <button class="chip" data-end="700">700</button>
+          <button class="chip" data-end="800">800</button>
+          <button class="chip" data-end="1000">1000</button>
+          <label class="chip-input">Slider max <input type="number" id="win-scale" min="100" step="100" /></label>
+        </div>
+        <div class="row wrap">
+          <button class="btn" data-tool="pickEnd" title="Click where the bone starts (E)">⌖ Click where bone starts</button>
+          <button class="btn" data-tool="deep" title="Draw the cartilage/bone boundary (B)">✎ Draw bone boundary</button>
+          <button class="btn subtle" id="btn-clear-deep">Clear boundary</button>
+        </div>
+        <div class="readout" id="win-readout">—</div>
+        <div class="legend">
+          <span><i class="sw green"></i>analysed</span><span><i class="sw red"></i>beyond end / bone</span>
+          <span><i class="sw amber"></i>before start</span><span><i class="sw gray"></i>excluded</span><span><i class="sw blue"></i>slide (background)</span>
+        </div>
+        <small class="hint">Tip: hover over the bone front — the status bar under the image shows its depth.</small>
+      </div>
+    </section>
+
+    <section class="step collapsed" data-step="advanced">
+      <header><span class="num">6</span><h2>Mask, background &amp; binning</h2><span class="status">Advanced</span></header>
+      <div class="body">
+        <label class="field"><span class="fl">Tissue mask</span>
+<select data-s="mask.mode" data-effect="analyze">
+            <option value="geometric">All pixels between surface and end (recommended)</option>
+            <option value="channel">Threshold a counter-stain channel (e.g. DAPI)</option>
+            <option value="signal">Threshold the signal (legacy v1 — biased)</option>
+          </select>
+        </label>
+        <div id="mask-extra">
+          <label class="field"><span class="fl">Mask channel</span>
+<select data-s="mask.channel" data-type="int" data-effect="analyze" id="sel-mask-ch"></select></label>
+          <label class="field check"><input type="checkbox" data-s="mask.autoThreshold" data-type="bool" data-effect="analyze" /> Automatic threshold (Otsu)</label>
+          <label class="field"><span class="fl">Mask threshold <output data-for="mask.threshold"></output></span>
+<input type="range" min="0" max="255" step="1" data-s="mask.threshold" data-type="num" data-effect="analyze" id="rng-mask-thr" /></label>
+        </div>
+        <label class="field"><span class="fl">Background</span>
+<select data-s="bg.mode" data-effect="analyze">
+            <option value="auto">Auto — slide above the surface in the ROI</option>
+            <option value="region">Drawn background region</option>
+            <option value="manual">Fixed value</option>
+            <option value="none">None</option>
+          </select>
+        </label>
+        <div class="row">
+          <button class="btn" data-tool="bg">▭ Draw background region</button>
+          <label class="field grow"><span class="fl">Value</span>
+<input type="number" data-s="bg.value" data-type="num" data-effect="analyze" step="any" /></label>
+        </div>
+        <div class="row">
+          <label class="field grow"><span class="fl">Depth bin (<span class="u">µm</span>)</span>
+<input type="number" data-s="binUm" data-type="num" data-effect="analyze" min="0" step="any" placeholder="1 px" /></label>
+          <label class="field grow"><span class="fl">Min pixels / bin</span>
+<input type="number" data-s="minPixelsPerBin" data-type="int" data-effect="analyze" min="1" step="1" /></label>
+        </div>
+        <label class="field check"><input type="checkbox" data-s="excludeWhite" data-type="bool" data-effect="analyze" /> Ignore white pixels (scale bar, text)</label>
+      </div>
+    </section>
+  </aside>
+
+  <!-- ====================== CENTRE: image viewer ====================== -->
+  <section class="viewer-pane" aria-label="Image">
+    <div class="viewer-toolbar">
+      <div class="tool-indicator"><span id="tool-name">Select / move</span> <small id="tool-hint">Drag on the image to draw a rectangle ROI</small></div>
+      <div class="spacer"></div>
+      <button class="icon" id="btn-undo" title="Undo (Ctrl+Z)">↶</button>
+      <button class="icon" id="btn-redo" title="Redo (Ctrl+Shift+Z)">↷</button>
+      <span class="sep"></span>
+      <label class="tog"><input type="checkbox" data-s="view.overlay" data-type="bool" data-effect="render" /> Mask</label>
+      <label class="tog"><input type="checkbox" data-s="view.contours" data-type="bool" data-effect="overlay" /> Depth lines</label>
+      <span class="sep"></span>
+      <button class="icon" id="btn-zoom-out" title="Zoom out (−)">−</button>
+      <button class="icon wide" id="btn-zoom-fit" title="Fit (0)"><span id="zoom-label">Fit</span></button>
+      <button class="icon" id="btn-zoom-in" title="Zoom in (+)">+</button>
     </div>
+    <div class="viewer" id="viewer">
+      <canvas id="view-canvas" tabindex="0" aria-label="Image viewer"></canvas>
+      <div class="viewer-empty" id="viewer-empty">
+        <div>
+          <p><b>Open a cartilage IF image</b> to begin.</p>
+          <p class="hint">Scroll to zoom · drag with the middle button or hold Space to pan</p>
+          <button class="btn primary" id="btn-open-2">Open image…</button>
+          <button class="btn" id="btn-demo">Try a demo image</button>
+        </div>
+      </div>
+      <div class="busy" id="busy" hidden>Analysing…</div>
+    </div>
+    <div class="statusbar" id="statusbar">—</div>
   </section>
 
-  <!-- ============ RIGHT: Plot panel ============ -->
-  <section class="col-span-12 xl:col-span-5 bg-white rounded-2xl shadow-sm ring-1 ring-slate-200">
-    <div class="border-b border-slate-200 px-5 py-3 flex items-center justify-between">
-      <h2 class="font-semibold text-slate-900 flex items-center gap-2">
-        <span class="w-2.5 h-2.5 rounded-full bg-rose-500"></span>
-        Intensity–Depth Profile
-      </h2>
-      <div class="text-xs text-slate-500" id="plot-meta">No profile yet</div>
+  <!-- ====================== RIGHT: results ====================== -->
+  <section class="results-pane" aria-label="Results">
+    <!-- Profile tab -->
+    <div class="tabpanel" data-panel="profile">
+      <div class="card plot-card">
+        <div class="card-head"><h3>Intensity vs depth</h3><span class="meta" id="plot-meta">No profile yet</span></div>
+        <div id="plot" class="plot"></div>
+        <div class="controls grid3">
+          <label class="field"><span class="fl">Y axis</span>
+<select data-s="plot.yMode" data-effect="plot" id="sel-ymode"></select></label>
+          <label class="field"><span class="fl">X axis</span>
+<select data-s="plot.xMode" data-effect="plot">
+              <option value="um">Depth (µm)</option>
+              <option value="pct">Depth (% of thickness)</option>
+              <option value="frac">Depth (0–1 of thickness)</option>
+            </select></label>
+          <label class="field"><span class="fl">Y scale</span>
+<select data-s="plot.yScale" data-effect="plot"><option value="linear">Linear</option><option value="log">Log</option></select></label>
+        </div>
+        <div class="controls axis-range">
+          <span class="lbl">Axis range</span>
+          <label>X <input type="number" data-s="plot.xMin" data-type="num" data-effect="plot" placeholder="auto" step="any" /> – <input type="number" data-s="plot.xMax" data-type="num" data-effect="plot" placeholder="auto" step="any" /></label>
+          <label>Y <input type="number" data-s="plot.yMin" data-type="num" data-effect="plot" placeholder="auto" step="any" /> – <input type="number" data-s="plot.yMax" data-type="num" data-effect="plot" placeholder="auto" step="any" /></label>
+          <button class="btn subtle small" id="btn-axis-auto">Auto</button>
+          <button class="btn subtle small" id="btn-axis-window" title="Set the X range to the analysed depth range">= depth range</button>
+        </div>
+        <div class="controls row wrap">
+          <label class="tog"><input type="checkbox" data-s="plot.showMean" data-type="bool" data-effect="plot" /> Mean</label>
+          <label class="tog"><input type="checkbox" data-s="plot.showSmooth" data-type="bool" data-effect="plot" /> Smoothed</label>
+          <label class="tog"><input type="checkbox" data-s="plot.showSD" data-type="bool" data-effect="plot" /> ± SD band</label>
+          <label class="tog"><input type="checkbox" data-s="plot.showMarkers" data-type="bool" data-effect="plot" /> Mark half-max / 1/e</label>
+          <label class="tog inline">Smoothing σ <input type="range" min="0" max="20" step="0.5" data-s="plot.smooth" data-type="num" data-effect="plot" /> <output data-for="plot.smooth"></output> bins</label>
+        </div>
+        <details class="controls">
+          <summary>Figure style</summary>
+          <div class="grid2">
+            <label class="field span2"><span class="fl">Title</span>
+<input type="text" data-s="plot.title" data-effect="plot" /></label>
+            <label class="field"><span class="fl">X label</span>
+<input type="text" data-s="plot.xLabel" data-effect="plot" placeholder="automatic" /></label>
+            <label class="field"><span class="fl">Y label</span>
+<input type="text" data-s="plot.yLabel" data-effect="plot" placeholder="automatic" /></label>
+            <label class="field"><span class="fl">Font</span>
+<select data-s="plot.font" data-effect="plot"><option>Arial</option><option>Helvetica</option><option>Times New Roman</option><option>Calibri</option><option>system-ui</option></select></label>
+            <label class="field"><span class="fl">Font size <output data-for="plot.fontSize"></output></span>
+<input type="range" min="8" max="24" step="1" data-s="plot.fontSize" data-type="num" data-effect="plot" /></label>
+            <label class="field"><span class="fl">Line colour</span>
+<input type="color" data-s="plot.color" data-effect="plot" /></label>
+            <label class="field"><span class="fl">Legend</span>
+<select data-s="plot.legend" data-effect="plot">
+              <option value="top-right">Top right</option><option value="top-left">Top left</option><option value="bottom-right">Bottom right</option>
+              <option value="bottom-left">Bottom left</option><option value="outside-right">Outside right</option><option value="outside-top">Outside top</option><option value="hidden">Hidden</option></select></label>
+            <label class="tog"><input type="checkbox" data-s="plot.grid" data-type="bool" data-effect="plot" /> Grid</label>
+          </div>
+        </details>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h3>Penetration metrics</h3><span class="meta" id="metrics-meta"></span></div>
+        <dl class="metrics" id="metrics"></dl>
+        <details class="controls">
+          <summary>Metric settings</summary>
+          <div class="grid3">
+            <label class="field"><span class="fl">Surface reference (<span class="u">µm</span>)</span>
+<input type="number" data-s="metrics.surfaceUm" data-type="num" data-effect="metrics" min="0" step="any" /></label>
+            <label class="field"><span class="fl">Zone limits (% thickness)</span>
+<input type="text" data-s="metrics.zones" data-effect="metrics" placeholder="20, 60" /></label>
+            <label class="field"><span class="fl">Incubation time (h)</span>
+<input type="number" data-s="metrics.timeH" data-type="num" data-effect="metrics" min="0" step="any" placeholder="for D_eff" /></label>
+          </div>
+        </details>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h3>Export</h3></div>
+        <div class="row wrap">
+          <button class="btn primary" data-export="xlsx" disabled>Excel (.xlsx)</button>
+          <button class="btn" data-export="csv" disabled>CSV</button>
+          <button class="btn" data-export="png" disabled>Plot PNG</button>
+          <button class="btn" data-export="svg" disabled>Plot SVG</button>
+          <button class="btn" data-export="roi" disabled>Annotated image</button>
+          <button class="btn" data-export="session" disabled>Session (.json)</button>
+        </div>
+        <div class="row wrap figsize">
+          <span class="lbl">Figure size</span>
+          <label><input type="number" data-s="export.wMm" data-type="num" min="20" step="1" /> × <input type="number" data-s="export.hMm" data-type="num" min="20" step="1" /> mm</label>
+          <label>at <input type="number" data-s="export.dpi" data-type="num" min="72" step="1" /> dpi</label>
+        </div>
+        <div class="row add-batch">
+          <label class="field grow"><span class="fl">Group / condition</span>
+<input type="text" id="batch-group" placeholder="e.g. Nanocarrier · day 6" list="group-list" /></label>
+          <button class="btn primary" id="btn-add-batch" disabled>＋ Add to batch</button>
+        </div>
+        <datalist id="group-list"></datalist>
+      </div>
     </div>
 
-    <div id="plot" class="px-3 py-3" style="height:420px;"></div>
-
-    <!-- Plot edit controls -->
-    <div class="px-5 pb-4 grid grid-cols-2 gap-x-5 gap-y-3 text-sm border-t border-slate-200 pt-4">
-      <label class="col-span-2">
-        <span class="text-xs font-medium text-slate-600">Plot title</span>
-        <input id="plot-title" type="text" value="Red intensity vs. depth from articular surface"
-               class="w-full mt-1 px-2 py-1.5 rounded border border-slate-300 text-sm">
-      </label>
-
-      <label>
-        <span class="text-xs font-medium text-slate-600">X-axis label</span>
-        <input id="x-label" type="text" value="Depth from articular surface (µm)"
-               class="w-full mt-1 px-2 py-1.5 rounded border border-slate-300 text-sm">
-      </label>
-      <label>
-        <span class="text-xs font-medium text-slate-600">Y-axis label</span>
-        <input id="y-label" type="text" value="Normalized red intensity (0–1)"
-               class="w-full mt-1 px-2 py-1.5 rounded border border-slate-300 text-sm">
-      </label>
-
-      <label>
-        <span class="text-xs font-medium text-slate-600">Font size: <span id="font-size-val" class="font-mono">12</span> pt</span>
-        <input id="font-size" type="range" min="8" max="22" value="12" class="w-full">
-      </label>
-      <label>
-        <span class="text-xs font-medium text-slate-600">Smoothing σ (px): <span id="smooth-val" class="font-mono">3</span></span>
-        <input id="smooth-sigma" type="range" min="0" max="30" value="3" class="w-full">
-      </label>
-
-      <label>
-        <span class="text-xs font-medium text-slate-600">Line color</span>
-        <input id="line-color" type="color" value="#dc2626" class="w-full h-9 rounded border border-slate-300">
-      </label>
-      <label>
-        <span class="text-xs font-medium text-slate-600">Y-scale</span>
-        <select id="y-scale" class="w-full mt-1 px-2 py-1.5 rounded border border-slate-300 text-sm">
-          <option value="linear">Linear</option>
-          <option value="log">Logarithmic</option>
-        </select>
-      </label>
-
-      <label class="col-span-2">
-        <span class="text-xs font-medium text-slate-600">X-axis units</span>
-        <select id="x-mode" class="w-full mt-1 px-2 py-1.5 rounded border border-slate-300 text-sm">
-          <option value="um">Absolute depth (µm)</option>
-          <option value="norm">Normalized depth (0–1, fraction of cartilage thickness)</option>
-          <option value="pct">Normalized depth (0–100 %)</option>
-        </select>
-      </label>
-
-      <label class="inline-flex items-center gap-2 text-xs col-span-1">
-        <input id="show-raw" type="checkbox" checked class="rounded border-slate-400"> Show raw normalized
-      </label>
-      <label class="inline-flex items-center gap-2 text-xs col-span-1">
-        <input id="show-smoothed" type="checkbox" checked class="rounded border-slate-400"> Show smoothed
-      </label>
-      <label class="inline-flex items-center gap-2 text-xs col-span-1">
-        <input id="show-grid" type="checkbox" checked class="rounded border-slate-400"> Grid
-      </label>
-      <label class="inline-flex items-center gap-2 text-xs col-span-1">
-        <input id="show-fill" type="checkbox" checked class="rounded border-slate-400"> Fill under curve
-      </label>
-
-      <!-- Legend controls -->
-      <label class="col-span-1">
-        <span class="text-xs font-medium text-slate-600">Legend position</span>
-        <select id="legend-pos" class="w-full mt-1 px-2 py-1.5 rounded border border-slate-300 text-sm">
-          <option value="top-right">Top right</option>
-          <option value="top-center">Top center</option>
-          <option value="top-left">Top left</option>
-          <option value="top-outside">Top (outside plot)</option>
-          <option value="bottom-right">Bottom right</option>
-          <option value="bottom-center">Bottom center</option>
-          <option value="bottom-left">Bottom left</option>
-          <option value="bottom-outside">Bottom (outside plot)</option>
-          <option value="right-outside">Right (outside plot)</option>
-          <option value="hidden">Hidden</option>
-        </select>
-      </label>
-      <label class="col-span-1">
-        <span class="text-xs font-medium text-slate-600">Legend font size: <span id="legend-font-val" class="font-mono">11</span> pt</span>
-        <input id="legend-font" type="range" min="6" max="22" value="11" class="w-full">
-      </label>
-    </div>
-
-    <!-- Export -->
-    <div class="px-5 pb-5 border-t border-slate-200 pt-4">
-      <h3 class="text-sm font-semibold text-slate-800 mb-2">Export</h3>
-      <div class="flex flex-wrap gap-2">
-        <button id="btn-export-xlsx" class="btn-export">Excel (.xlsx)</button>
-        <button id="btn-export-csv"  class="btn-export">CSV</button>
-        <button id="btn-export-png"  class="btn-export">Plot PNG</button>
-        <button id="btn-export-svg"  class="btn-export">Plot SVG</button>
-        <button id="btn-export-roi"  class="btn-export">ROI image</button>
-        <button id="btn-export-meta" class="btn-export">Metadata JSON</button>
+    <!-- 3D tab -->
+    <div class="tabpanel" data-panel="3d" hidden>
+      <div class="card plot-card">
+        <div class="card-head"><h3>Lateral × depth × intensity</h3><span class="meta" id="plot3d-meta"></span></div>
+        <div id="plot3d" class="plot tall"></div>
+        <div class="controls grid3">
+          <label class="field"><span class="fl">Plot</span>
+<select data-s="p3.type" data-effect="plot3d"><option value="surface">3D surface</option><option value="heatmap">Heatmap</option></select></label>
+          <label class="field"><span class="fl">Colour map</span>
+<select data-s="p3.cmap" data-effect="plot3d"><option>Inferno</option><option>Viridis</option><option>Hot</option><option>Jet</option><option>Greys</option><option>Reds</option><option>Cividis</option></select></label>
+          <label class="field"><span class="fl">Intensity</span>
+<select data-s="p3.zMode" data-effect="plot3d"><option value="bgsub">Background-subtracted</option><option value="raw">Raw</option><option value="minmax">0–1 scaled</option></select></label>
+          <label class="field"><span class="fl">Lateral bin (px)</span>
+<input type="number" min="1" step="1" data-s="p3.latBin" data-type="int" data-effect="analyze" /></label>
+          <label class="field"><span class="fl">Depth bin (<span class="u">µm</span>)</span>
+<input type="number" min="0" step="any" data-s="p3.depBin" data-type="num" data-effect="analyze" placeholder="auto" /></label>
+          <label class="field"><span class="fl">Smoothing (bins) <output data-for="p3.sigma"></output></span>
+<input type="range" min="0" max="8" step="0.5" data-s="p3.sigma" data-type="num" data-effect="plot3d" /></label>
+          <label class="field"><span class="fl">Z aspect <output data-for="p3.zAspect"></output></span>
+<input type="range" min="0.1" max="2" step="0.05" data-s="p3.zAspect" data-type="num" data-effect="plot3d" /></label>
+          <label class="tog"><input type="checkbox" data-s="p3.cbar" data-type="bool" data-effect="plot3d" /> Colour bar</label>
+          <label class="tog"><input type="checkbox" data-s="p3.invert" data-type="bool" data-effect="plot3d" /> Surface at top</label>
+        </div>
+        <div class="row wrap">
+          <button class="btn" data-export3d="png" disabled>PNG</button>
+          <button class="btn" data-export3d="html" disabled>Interactive HTML</button>
+          <button class="btn" data-export3d="csv" disabled>Matrix CSV</button>
+          <button class="btn" data-export3d="xlsx" disabled>Excel</button>
+        </div>
       </div>
     </div>
   </section>
-
-  <!-- ============ Bottom: metrics + tips ============ -->
-  <section class="col-span-12 grid grid-cols-1 md:grid-cols-3 gap-5">
-    <div class="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm p-5">
-      <h3 class="text-sm font-semibold text-slate-900 mb-3">Profile metrics</h3>
-      <dl class="grid grid-cols-2 gap-y-1.5 text-sm">
-        <dt class="text-slate-500">Image size</dt>          <dd id="m-size"     class="font-mono text-slate-800 text-right">—</dd>
-        <dt class="text-slate-500">µm / pixel</dt>          <dd id="m-cal"      class="font-mono text-slate-800 text-right">—</dd>
-        <dt class="text-slate-500">ROI size (µm)</dt>       <dd id="m-roi"      class="font-mono text-slate-800 text-right">—</dd>
-        <dt class="text-slate-500">Max depth</dt>           <dd id="m-depth"    class="font-mono text-slate-800 text-right">—</dd>
-        <dt class="text-slate-500">Surface (top 20 µm)</dt> <dd id="m-surface"  class="font-mono text-slate-800 text-right">—</dd>
-        <dt class="text-slate-500">Peak intensity</dt>      <dd id="m-peak"     class="font-mono text-slate-800 text-right">—</dd>
-        <dt class="text-slate-500">Peak depth</dt>          <dd id="m-peakd"    class="font-mono text-slate-800 text-right">—</dd>
-        <dt class="text-slate-500">Half-max depth</dt>      <dd id="m-half"     class="font-mono text-slate-800 text-right">—</dd>
-        <dt class="text-slate-500">AUP (raw)</dt>           <dd id="m-aup"      class="font-mono text-slate-800 text-right">—</dd>
-      </dl>
-    </div>
-
-    <div class="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm p-5 md:col-span-2">
-      <h3 class="text-sm font-semibold text-slate-900 mb-2">Quick tips</h3>
-      <ul class="text-sm text-slate-700 space-y-1 list-disc pl-5">
-        <li>The 500 µm scale-bar overlay is detected automatically; if your bar is a different length, change <em>Bar length (µm)</em> before clicking <em>Auto-detect</em>.</li>
-        <li>Use <em>Pick two points…</em> if there is no white scale bar — click the two endpoints of any known-length feature on the image.</li>
-        <li><em>Auto-detect cartilage</em> chooses an ROI that covers the tissue while excluding the scale-bar overlay strip.</li>
-        <li>The articular surface is detected per column inside the ROI as the topmost tissue pixel; depth=0 follows the curve of the surface, not a flat line.</li>
-        <li>All processing runs in your browser — images never leave your machine.</li>
-      </ul>
-    </div>
-  </section>
-
-  <footer class="col-span-12 py-6 text-center text-xs text-slate-500">
-    Cartilage IF — Depth-Profile Analyzer · client-side, no upload to any server · MIT-licensed.
-  </footer>
 </main>
 
-<!-- Help modal -->
-<div id="help-modal" class="fixed inset-0 z-50 hidden bg-black/60 backdrop-blur-sm">
-  <div class="absolute inset-0 grid place-content-center p-4">
-    <div class="bg-white rounded-2xl max-w-2xl w-full p-6 ring-1 ring-slate-200 shadow-xl">
-      <div class="flex items-start justify-between">
-        <h3 class="text-lg font-bold text-slate-900">How it works</h3>
-        <button id="help-close" class="text-slate-400 hover:text-slate-700">✕</button>
-      </div>
-      <div class="mt-3 text-sm text-slate-700 space-y-3">
-        <p><strong>Goal.</strong> Convert an immunofluorescence image of cartilage into a 0–1 normalized depth profile of red-channel intensity, measured from the articular surface inward — analogous to Fig. 4 of Geiger <em>et al.</em>, <em>Sci. Transl. Med.</em> 2018.</p>
-        <ol class="list-decimal pl-5 space-y-1">
-          <li>Drop or select an IF image (PNG / JPG / TIFF).</li>
-          <li>Calibrate µm/pixel — auto-detect the 500 µm scale bar, or click two endpoints of any known-length feature.</li>
-          <li>Pick an ROI — drag a rectangle on the image, or click <em>Auto-detect cartilage</em>.</li>
-          <li>The articular surface is found per column as the topmost tissue pixel inside the ROI; depth follows the surface curve.</li>
-          <li>The red channel is averaged across columns at every depth and min–max normalized to [0, 1]. The plot updates live as you move the ROI.</li>
-          <li>Edit titles, axes, font size, smoothing, colors, and y-scale on the right; export Excel / CSV / PNG / SVG / annotated image.</li>
-        </ol>
-        <p class="text-xs text-slate-500">Equations: P(d)= Σ_c R̃(d,c)·ROĨ(d,c)/Σ_c ROĨ(d,c); Pₙ(d)=(P(d)−Pmin)/(Pmax−Pmin).</p>
+<!-- ====================== BATCH ====================== -->
+<section id="batch-view" class="batch" hidden>
+  <div class="card">
+    <div class="card-head"><h3>Samples</h3><span class="meta" id="batch-meta"></span></div>
+    <div class="row wrap">
+      <button class="btn primary" id="btn-batch-add-files">＋ Add images &amp; analyse…</button>
+      <label class="field inline">ROI <select data-s="batch.roiMode"><option value="auto">auto-detect per image</option><option value="same">same as current image</option></select></label>
+      <label class="field inline">Calibration <select data-s="batch.calMode"><option value="image">from each image, else current</option><option value="current">current µm/px for all</option></select></label>
+      <span class="spacer"></span>
+      <button class="btn" id="btn-batch-save">Save batch</button>
+      <button class="btn" id="btn-batch-load">Load batch…</button>
+      <button class="btn subtle" id="btn-batch-clear">Clear</button>
+    </div>
+    <input type="file" id="batch-files" multiple accept=".tif,.tiff,.png,.jpg,.jpeg,image/*" hidden />
+    <input type="file" id="batch-json" accept=".json" hidden />
+    <div class="progress" id="batch-progress" hidden><div></div><span></span></div>
+    <div class="table-wrap"><table class="table" id="batch-table"></table></div>
+    <p class="hint">Analyse each image in the <b>Depth profile</b> tab and press <b>Add to batch</b>, or add many images at once with the current settings and review them with <b>Open</b>. Each sample counts once (n = samples, not pixels or columns).</p>
+  </div>
+  <div class="card plot-card">
+    <div class="card-head"><h3>Group comparison</h3><span class="meta" id="cmp-meta"></span></div>
+    <div id="plot-cmp" class="plot tall"></div>
+    <div class="controls grid3">
+      <label class="field"><span class="fl">X axis</span>
+<select data-s="cmp.xMode" data-effect="compare"><option value="pct">Depth (% of thickness)</option><option value="um">Depth (µm)</option></select></label>
+      <label class="field"><span class="fl">Y axis</span>
+<select data-s="cmp.yMode" data-effect="compare" id="sel-cmp-ymode"></select></label>
+      <label class="field"><span class="fl">Band</span>
+<select data-s="cmp.band" data-effect="compare"><option value="sd">± SD</option><option value="sem">± SEM</option><option value="none">None</option></select></label>
+      <label class="tog"><input type="checkbox" data-s="cmp.showSamples" data-type="bool" data-effect="compare" /> Show individual samples</label>
+      <label class="field"><span class="fl">X max</span>
+<input type="number" data-s="cmp.xMax" data-type="num" data-effect="compare" placeholder="auto" step="any" /></label>
+    </div>
+    <div class="row wrap">
+      <button class="btn primary" id="btn-cmp-xlsx">Excel (tidy + metrics + groups)</button>
+      <button class="btn" id="btn-cmp-csv">Tidy CSV</button>
+      <button class="btn" id="btn-cmp-png">Plot PNG</button>
+      <button class="btn" id="btn-cmp-svg">Plot SVG</button>
+    </div>
+  </div>
+</section>
+
+<!-- ====================== HELP ====================== -->
+<div class="modal" id="help" hidden role="dialog" aria-modal="true" aria-labelledby="help-title">
+  <div class="modal-card">
+    <header><h2 id="help-title">How to use the analyzer</h2><button class="icon" id="help-close" aria-label="Close">✕</button></header>
+    <div class="modal-body">
+      <ol class="howto">
+        <li><b>Open</b> a TIFF straight from the microscope when you can (keeps 16-bit values and the pixel size). PNG/JPEG work, but are 8-bit.</li>
+        <li><b>Calibrate</b>: pixel size is read from metadata, detected from a white scale bar, measured with two clicks, or typed in.</li>
+        <li><b>Draw the ROI</b> over cartilage, including a strip of empty slide above it (used as background). Exclude cracks or folds with <i>Exclude area</i>.</li>
+        <li><b>Check the yellow surface line.</b> If detection is off, adjust the threshold or draw it by hand.</li>
+        <li><b>Set the depth range.</b> Drag <i>End</i> (or click <i>Click where bone starts</i>) until the red shading covers the subchondral bone. Or trace the boundary with <i>Draw bone boundary</i> — then thickness-normalised depth uses that line as 100 %.</li>
+        <li><b>Read and export</b> the profile and metrics; add the sample to the batch to compare groups.</li>
+      </ol>
+      <h3>What is computed</h3>
+      <p>Each analysed pixel gets a depth: its distance to the articular surface (perpendicular, or straight down). Pixels are averaged in depth bins → mean ± SD and pixel count per bin. All pixels between the surface and the depth limit count, dim ones included, so the deep zone is not biased upward. Thickness-normalised depth is depth ÷ local thickness (to the drawn boundary, the depth limit or the deepest tissue in that column).</p>
+      <p><b>Background</b> is the median of the slide above the surface (or a drawn region / fixed value); its robust SD defines the detection limit (background + 3 SD). <b>Metrics</b>: surface intensity I₀ (mean of the first few µm), peak, half-max and 1/e depths, detection-limit depth, exponential decay length λ, and a diffusion fit C₀·erfc(x / 2√(D·t)) giving the effective diffusivity when the incubation time is entered. Zone means use % of thickness.</p>
+      <p><b>Compare samples</b> on background-subtracted or surface-normalised intensity. Min–max scaling stretches every image to 0–1 and hides differences in signal strength.</p>
+      <h3>Keyboard</h3>
+      <div class="keys">
+        <span><kbd>R</kbd> rectangle</span><span><kbd>P</kbd> polygon</span><span><kbd>X</kbd> exclude</span><span><kbd>B</kbd> bone boundary</span>
+        <span><kbd>E</kbd> pick end depth</span><span><kbd>Esc</kbd> cancel / select</span><span><kbd>Enter</kbd> finish shape</span><span><kbd>⌫</kbd> remove last point</span>
+        <span><kbd>Ctrl Z</kbd> undo</span><span><kbd>Ctrl ⇧ Z</kbd> redo</span><span><kbd>+</kbd>/<kbd>−</kbd>/<kbd>0</kbd> zoom</span><span><kbd>Space</kbd>+drag pan</span>
+        <span><kbd>←↑→↓</kbd> nudge ROI (⇧ ×10)</span>
       </div>
     </div>
   </div>
 </div>
 
-<!-- Toast -->
-<div id="toast" class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 hidden px-4 py-2 rounded-lg bg-slate-900 text-white text-sm shadow-xl"></div>
+<div id="toast" class="toast" hidden role="status"></div>
 
-<script src="assets/app.js"></script>
+<script type="module" src="assets/js/main.js"></script>
 </body>
 </html>
