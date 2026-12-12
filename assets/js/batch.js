@@ -2,9 +2,9 @@
 import { decodeFile } from "./decode.js";
 import { detectScaleBar } from "./core/calibration.js";
 import { computeMetrics, normalizeProfile, Y_MODES } from "./core/metrics.js";
-import { drawCompare, drawSampleCompare, GROUP_COLORS, SAMPLE_COLORS, SAMPLE_DASHES, downloadPlot, xAxisLabel } from "./plots.js";
+import { drawCompare, drawSampleCompare, watchEdits, GROUP_COLORS, SAMPLE_COLORS, SAMPLE_DASHES, downloadPlot, xAxisLabel } from "./plots.js";
 import { makeXlsx, makeCsv, download } from "./xlsx.js";
-import { APP_VERSION, clone } from "./settings.js";
+import { APP_VERSION, clone, saveSettings, syncControls } from "./settings.js";
 
 export function initBatch(ctx) {
   const { S, A, toast, banner, esc, fmtNum } = ctx;
@@ -192,13 +192,17 @@ export function initBatch(ctx) {
     if (P.xMode === "um" && anyCal && !allCal) banner("cmp-cal", "Some batch samples are not calibrated — their depths are in px and cannot be mixed with µm. Use % of thickness or calibrate them.", "warn");
     const xLabel = xAxisLabel(P.xMode, allCal), yLabel = Y_MODES[P.yMode].axis;
     if (colorMode() === "sample") {
-      const list = (lastCompare ? lastCompare.curves : []).map(c => ({ name: c.e.name.replace(/\.[^.]+$/, ""), group: c.e.group, color: c.e.color || nextColor(), dash: dashOf(c.e), x: c.x, y: c.y }));
+      const list = (lastCompare ? lastCompare.curves : []).map(c => ({ key: "sample:" + c.e.id, label: c.e.label, name: c.e.name.replace(/\.[^.]+$/, ""), group: c.e.group, color: c.e.color || nextColor(), dash: dashOf(c.e), x: c.x, y: c.y }));
       drawSampleCompare($("#plot-cmp"), list, P, xLabel, yLabel);
       $("#cmp-meta").textContent = lastCompare ? `${list.length} sample(s), each in its own colour` : "";
     } else {
       drawCompare($("#plot-cmp"), lastCompare ? lastCompare.series : [], P, xLabel, yLabel);
       $("#cmp-meta").textContent = lastCompare ? `${lastCompare.series.map(s => `${s.group}: n = ${s.samples.length}`).join(" · ")}` : "";
     }
+    watchEdits($("#plot-cmp"), S.cmp, () => { saveSettings(S); syncControls(document, S); }, (key, name) => {
+      if (key.startsWith("sample:")) { const e = entries.find(x => x.id === +key.slice(7)); if (e) e.label = name; }
+      else if (key.startsWith("group:")) { S.cmp.groupLabels = { ...(S.cmp.groupLabels || {}), [key.slice(6)]: name }; saveSettings(S); }
+    });
     $("#cmp-band").closest("label").hidden = colorMode() === "sample";
     $("#cmp-show-samples").hidden = colorMode() === "sample";
   }
@@ -238,6 +242,18 @@ export function initBatch(ctx) {
     download(makeXlsx([{ name: "tidy_profiles", rows: tidyRows() }, { name: "metrics_per_sample", rows: metricsTable() }, { name: "group_summary", rows: groupRows() },
       { name: "about", rows: [["key", "value"], ["app", `Cartilage IF Depth-Profile Analyzer v${APP_VERSION}`], ["generated_at", new Date().toISOString()],
         ["x_mode", S.cmp.xMode], ["y_mode", S.cmp.yMode], ["note", "n = samples. Each sample's profile is averaged over its pixels first; group SD/SEM are across samples."]] }]), "batch_comparison.xlsx");
+  };
+  $("#btn-cmp-graph").onclick = () => {
+    if (!entries.length) return toast("Batch is empty");
+    ctx.exportGraph($("#plot-cmp"), "batch_comparison_graph.xlsx", [["samples", entries.length], ["colour by", colorMode()], ["x axis", S.cmp.xMode === "pct" ? "% of thickness" : "depth"], ["y axis", Y_MODES[S.cmp.yMode].label],
+      ...(colorMode() === "group" ? [["band", S.cmp.band === "sem" ? "± SEM across samples" : S.cmp.band === "sd" ? "± SD across samples" : "none"]] : []),
+      ...entries.map(e => [`sample: ${e.label || e.name}`, `group: ${e.group || "Ungrouped"} · colour ${e.color}`])],
+      { xMin: S.cmp.xMin ?? (S.cmp.xMax != null ? 0 : null), xMax: S.cmp.xMax, yMin: S.cmp.yMin, yMax: S.cmp.yMax });
+  };
+  $("#btn-cmp-reset-edits").onclick = () => {
+    Object.assign(S.cmp, { title: "", xLabel: "", yLabel: "", legend: "", legendXY: null, xMin: null, xMax: null, yMin: null, yMax: null, groupLabels: {} });
+    for (const e of entries) delete e.label;
+    saveSettings(S); syncControls(document, S); drawCompareNow();
   };
   $("#btn-cmp-png").onclick = () => downloadPlot($("#plot-cmp"), "png", "batch_comparison", S.export);
   $("#btn-cmp-svg").onclick = () => downloadPlot($("#plot-cmp"), "svg", "batch_comparison", S.export);

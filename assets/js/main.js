@@ -5,8 +5,8 @@ import { detectScaleBar } from "./core/calibration.js";
 import { computeMetrics, Y_MODES, normalizeProfile } from "./core/metrics.js";
 import { LABEL } from "./core/analysis.js";
 import { Viewer, TOOLS, fmtDepth } from "./viewer.js";
-import { drawProfile, draw3D, emptyPlot, downloadPlot, xAxisLabel } from "./plots.js";
-import { makeXlsx, makeCsv, download } from "./xlsx.js";
+import { drawProfile, draw3D, emptyPlot, downloadPlot, xAxisLabel, watchEdits, graphForExport } from "./plots.js";
+import { makeXlsx, makeCsv, download, graphSheets } from "./xlsx.js";
 import { initBatch } from "./batch.js";
 import { makeDemoImage } from "./demo.js";
 
@@ -492,7 +492,16 @@ function onResult(r) {
   viewer.requestRender();
 }
 function recomputeMetrics() { if (!A.result) return; A.metrics = computeMetrics(A.result.profileUm, A.result.profileNorm, metricOpts(S, A.result)); renderMetrics(); redrawProfile(); }
-function redrawProfile() { A.plotted = drawProfile($("#plot"), A.result, A.metrics || {}, S.plot); }
+function redrawProfile() {
+  A.plotted = drawProfile($("#plot"), A.result, A.metrics || {}, S.plot);
+  // edits made on the graph (titles, legend text/position, zoom) go back into the settings
+  watchEdits($("#plot"), S.plot, () => { saveSettings(S); syncControls(document, S); },
+    (key, name) => { S.plot.names = { ...(S.plot.names || {}), [key]: name }; saveSettings(S); });
+}
+$("#btn-plot-reset-edits").onclick = () => {
+  Object.assign(S.plot, { names: {}, legendXY: null, legend: S.plot.legend === "custom" ? "top-right" : S.plot.legend, title: DEFAULTS.plot.title, xLabel: "", yLabel: "", xMin: null, xMax: null, yMin: null, yMax: null });
+  saveSettings(S); syncControls(document, S); redrawProfile();
+};
 function redraw3D() { if (A.tab !== "3d") return; A.plotted3D = draw3D($("#plot3d"), A.result, S.p3); $("#plot3d-meta").textContent = A.plotted3D ? `${A.plotted3D.X.length} × ${A.plotted3D.Y.length} grid` : ""; }
 function exportsEnabled(on) { $$("[data-export]").forEach(b => b.disabled = !on); $$("[data-export3d]").forEach(b => b.disabled = !on); }
 
@@ -619,8 +628,21 @@ function exportProfile(kind) {
     { name: "settings", rows: settingsRows() }]), `${stem()}_profile.xlsx`);
   else if (kind === "csv") download(makeCsv(S.plot.xMode === "um" ? profileRows(r.profileUm, "um") : profileRows(r.profileNorm, "pct")), `${stem()}_profile.csv`);
   else if (kind === "png" || kind === "svg") downloadPlot($("#plot"), kind, `${stem()}_profile`, S.export);
+  else if (kind === "graph") exportGraph($("#plot"), `${stem()}_profile_graph.xlsx`, [
+    ["image", A.img.name], ["y axis", Y_MODES[S.plot.yMode].label], ["x axis", xAxisLabel(S.plot.xMode, r.calibrated)],
+    ["smoothing (bins)", S.plot.smooth], ["analysed depth", `${r.window.startUm}–${r.window.endUm ?? "full"}`], ["µm/px", A.cal.umPerPx ?? "not calibrated"]],
+    { xMin: S.plot.xMin, xMax: S.plot.xMax, yMin: S.plot.yScale === "log" ? null : S.plot.yMin, yMax: S.plot.yScale === "log" ? null : S.plot.yMax });
   else if (kind === "roi") exportAnnotated();
   else if (kind === "session") saveSession();
+}
+/** Excel file with exactly what a graph shows (as edited) plus a native, editable Excel chart. */
+export function exportGraph(el, filename, info = [], ranges = {}) {
+  const { traces, fig } = graphForExport(el, ranges);
+  if (!traces.length) return toast("Nothing plotted yet");
+  download(makeXlsx([...graphSheets(traces, fig),
+    { name: "about", colWidths: [26, 70], rows: [["key", "value"], ["app", `Cartilage IF Depth-Profile Analyzer v${APP_VERSION}`], ["exported", new Date().toISOString()],
+      ["what this is", "The x/y values of every line in the graph as shown (names, smoothing and normalisation included). The chart on the first sheet is a native Excel chart: edit it like any other."],
+      ...info] }]), filename);
 }
 function exportAnnotated() {
   const W = A.img.W, H = A.img.H, c = document.createElement("canvas"); c.width = W; c.height = H;
@@ -756,7 +778,7 @@ function stepState(step, st) { const el = document.querySelector(`.step[data-ste
 
 // ------------------------------------------------------------------ batch
 const batch = initBatch({
-  S, A, toast, banner, clearBanner, esc, fmtNum, buildParams, metricOpts, metricsRows, currentSession, rawRGBA,
+  S, A, toast, banner, clearBanner, esc, fmtNum, buildParams, metricOpts, metricsRows, currentSession, rawRGBA, exportGraph,
   openEntry: async (entry) => {
     setTab("profile");
     if (!entry.file) return toast("The image file for this sample is not loaded — add it again to re-open it");

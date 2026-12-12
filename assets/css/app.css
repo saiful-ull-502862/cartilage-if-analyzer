@@ -209,3 +209,4 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line-2); border-bottom-wid
 .table input.color-pick, .color-pick { width: 28px; height: 22px; padding: 0; border: 1px solid var(--line-2); border-radius: 5px; background: none; cursor: pointer; }
 .color-pick::-webkit-color-swatch-wrapper { padding: 2px; }
 .color-pick::-webkit-color-swatch { border: none; border-radius: 3px; }
+.edit-tip { margin: -4px 0 0; }

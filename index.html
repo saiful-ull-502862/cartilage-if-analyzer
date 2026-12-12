@@ -284,6 +284,7 @@
           <label class="tog"><input type="checkbox" data-s="plot.showMarkers" data-type="bool" data-effect="plot" /> Mark half-max / 1/e</label>
           <label class="tog inline">Smoothing σ <input type="range" min="0" max="20" step="0.5" data-s="plot.smooth" data-type="num" data-effect="plot" /> <output data-for="plot.smooth"></output> bins</label>
         </div>
+        <p class="hint edit-tip">Tip: click the title, an axis title or a legend entry on the graph to edit it, drag the legend to move it, and drag across the graph to zoom (double-click to reset). Edits carry into every download.</p>
         <details class="controls">
           <summary>Figure style</summary>
           <div class="grid2">
@@ -302,8 +303,10 @@
             <label class="field"><span class="fl">Legend</span>
 <select data-s="plot.legend" data-effect="plot">
               <option value="top-right">Top right</option><option value="top-left">Top left</option><option value="bottom-right">Bottom right</option>
-              <option value="bottom-left">Bottom left</option><option value="outside-right">Outside right</option><option value="outside-top">Outside top</option><option value="hidden">Hidden</option></select></label>
+              <option value="bottom-left">Bottom left</option><option value="outside-right">Outside right</option><option value="outside-top">Outside top</option><option value="hidden">Hidden</option><option value="custom">Where I dragged it</option></select></label>
+            <label class="field"><span class="fl">Line width <output data-for="plot.lineWidth"></output></span><input type="range" min="0.5" max="6" step="0.1" data-s="plot.lineWidth" data-type="num" data-effect="plot" /></label>
             <label class="tog"><input type="checkbox" data-s="plot.grid" data-type="bool" data-effect="plot" /> Grid</label>
+            <button class="btn subtle small" id="btn-plot-reset-edits">Reset graph edits</button>
           </div>
         </details>
       </div>
@@ -328,6 +331,7 @@
         <div class="card-head"><h3>Export</h3></div>
         <div class="row wrap">
           <button class="btn primary" data-export="xlsx" disabled>Excel (.xlsx)</button>
+          <button class="btn" data-export="graph" disabled title="Exactly what the graph shows, with an editable Excel chart">Graph data (Excel)</button>
           <button class="btn" data-export="csv" disabled>CSV</button>
           <button class="btn" data-export="png" disabled>Plot PNG</button>
           <button class="btn" data-export="svg" disabled>Plot SVG</button>
@@ -414,11 +418,30 @@
       <label class="field"><span class="fl">Band</span>
 <select data-s="cmp.band" data-effect="compare" id="cmp-band"><option value="sd">± SD</option><option value="sem">± SEM</option><option value="none">None</option></select></label>
       <label class="tog" id="cmp-show-samples"><input type="checkbox" data-s="cmp.showSamples" data-type="bool" data-effect="compare" /> Show individual samples</label>
-      <label class="field"><span class="fl">X max</span>
-<input type="number" data-s="cmp.xMax" data-type="num" data-effect="compare" placeholder="auto" step="any" /></label>
     </div>
+    <p class="hint edit-tip">Tip: click the title, an axis title or a legend entry on the graph to edit it, drag the legend to move it, and drag across the graph to zoom (double-click to reset).</p>
+    <details class="controls">
+      <summary>Figure style</summary>
+      <div class="grid3">
+        <label class="field span2"><span class="fl">Title</span><input type="text" data-s="cmp.title" data-effect="compare" placeholder="none" /></label>
+        <label class="field"><span class="fl">Font</span><select data-s="cmp.font" data-effect="compare"><option>Arial</option><option>Helvetica</option><option>Times New Roman</option><option>Calibri</option><option>system-ui</option></select></label>
+        <label class="field"><span class="fl">X label</span><input type="text" data-s="cmp.xLabel" data-effect="compare" placeholder="automatic" /></label>
+        <label class="field"><span class="fl">Y label</span><input type="text" data-s="cmp.yLabel" data-effect="compare" placeholder="automatic" /></label>
+        <label class="field"><span class="fl">Legend</span><select data-s="cmp.legend" data-effect="compare"><option value="">Automatic</option><option value="top-right">Top right</option><option value="top-left">Top left</option><option value="bottom-right">Bottom right</option><option value="bottom-left">Bottom left</option><option value="outside-right">Outside right</option><option value="outside-top">Outside top</option><option value="hidden">Hidden</option><option value="custom">Where I dragged it</option></select></label>
+        <label class="field"><span class="fl">Font size <output data-for="cmp.fontSize"></output></span><input type="range" min="8" max="24" step="1" data-s="cmp.fontSize" data-type="num" data-effect="compare" /></label>
+        <label class="field"><span class="fl">Line width <output data-for="cmp.lineWidth"></output></span><input type="range" min="0.5" max="6" step="0.1" data-s="cmp.lineWidth" data-type="num" data-effect="compare" /></label>
+        <label class="tog"><input type="checkbox" data-s="cmp.grid" data-type="bool" data-effect="compare" /> Grid</label>
+      </div>
+      <div class="controls axis-range" style="margin-top:8px">
+        <span class="lbl">Axis range</span>
+        <label>X <input type="number" data-s="cmp.xMin" data-type="num" data-effect="compare" placeholder="auto" step="any" /> – <input type="number" data-s="cmp.xMax" data-type="num" data-effect="compare" placeholder="auto" step="any" /></label>
+        <label>Y <input type="number" data-s="cmp.yMin" data-type="num" data-effect="compare" placeholder="auto" step="any" /> – <input type="number" data-s="cmp.yMax" data-type="num" data-effect="compare" placeholder="auto" step="any" /></label>
+        <button class="btn subtle small" id="btn-cmp-reset-edits">Reset graph edits</button>
+      </div>
+    </details>
     <div class="row wrap">
-      <button class="btn primary" id="btn-cmp-xlsx">Excel (tidy + metrics + groups)</button>
+      <button class="btn primary" id="btn-cmp-graph" title="Exactly what the graph shows, with an editable Excel chart">Graph data (Excel)</button>
+      <button class="btn" id="btn-cmp-xlsx">Excel (tidy + metrics + groups)</button>
       <button class="btn" id="btn-cmp-csv">Tidy CSV</button>
       <button class="btn" id="btn-cmp-png">Plot PNG</button>
       <button class="btn" id="btn-cmp-svg">Plot SVG</button>
@@ -438,7 +461,8 @@
         <li><b>Draw the ROI</b> over cartilage, including a strip of empty slide above it. Burned-in scale-bar boxes are excluded automatically; exclude cracks or folds with <i>Exclude area</i>.</li>
         <li><b>Check the yellow surface line</b>, then press <i>Fit ROI to surface</i>: the ROI becomes a polygon whose top edge is the surface (drag its points to correct it) and the slide strip becomes the background region.</li>
         <li><b>Set the depth range.</b> Drag <i>End</i> (or click <i>Click where bone starts</i>) until the red shading covers the subchondral bone. Or trace the boundary with <i>Draw bone boundary</i> — then thickness-normalised depth uses that line as 100 %.</li>
-        <li><b>Read and export</b> the profile and metrics; add the sample to the batch to compare groups.</li>
+        <li><b>Read and export</b> the profile and metrics; add the sample to the batch to compare groups. <i>Graph data (Excel)</i> saves exactly what a graph shows, with an editable Excel chart.</li>
+        <li><b>Edit a graph</b> by clicking its title, axis titles or legend entries; drag the legend; drag across the graph to zoom (double-click resets).</li>
       </ol>
       <h3>What is computed</h3>
       <p>Each analysed pixel gets a depth: its distance to the articular surface (perpendicular, or straight down). Pixels are averaged in depth bins → mean ± SD and pixel count per bin. All pixels between the surface and the depth limit count, dim ones included, so the deep zone is not biased upward. Thickness-normalised depth is depth ÷ local thickness (to the drawn boundary, the depth limit or the deepest tissue in that column).</p>
